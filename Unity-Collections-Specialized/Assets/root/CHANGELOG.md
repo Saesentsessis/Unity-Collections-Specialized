@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-02
+
+### Added
+
+- `UnsafeSegmentAllocator<T>` — one native buffer that rents power-of-two blocks (`Segment`s) to many small, growing arrays, so they share one allocation instead of one each. A buddy allocator: `Rent(length)`, `Return(segment)`, `Resize(ref segment, length)` (in place when the upper buddy is free, else moved with its content), `ElementAt` / `GetUnsafePtr` / `AsSpan` by segment, `Clear`, `Dispose` / `Dispose(JobHandle)`. Returned blocks merge with their free buddies; the buffer doubles when no free block is large enough, and segments (offsets) survive it. Bookkeeping: one byte per smallest block, free lists threaded through the free blocks.
+- `Segment` — a rented block: `Offset`, `Order`, `Length` (2^`Order`); `default` is `Segment.Null`.
+
+### Changed
+
+- `UnsafeSlotAllocator.MetaPtr`, `IndicesPtr` and `IsValid` are now `readonly` members, so calls through an `in` parameter make no defensive copy.
+
 ## [0.3.0] - 2026-11-16
 
 ### Added
@@ -91,6 +102,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `StableIndexHandle` for generation-safe references into collections.
 - Dependencies on `com.unity.collections` 2.0.0 and `com.unity.burst` 1.8.0.
 
+[0.3.1]: https://github.com/Saesentsessis/Unity-Collections-Specialized/compare/0.3.0...0.3.1
 [0.3.0]: https://github.com/Saesentsessis/Unity-Collections-Specialized/compare/0.2.0...0.3.0
 [0.2.0]: https://github.com/Saesentsessis/Unity-Collections-Specialized/compare/0.1.1...0.2.0
 [0.1.1]: https://github.com/Saesentsessis/Unity-Collections-Specialized/compare/0.1.0...0.1.1

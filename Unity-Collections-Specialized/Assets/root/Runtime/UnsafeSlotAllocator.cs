@@ -48,7 +48,7 @@ namespace Unity.Collections.Specialized
 		/// Dense storage for Metadata.
 		/// Maps: Dense Index -> Metadata { RID, Validity }.
 		/// </summary>
-		public StableIndexMetadata* MetaPtr => (StableIndexMetadata*)_metaAndIndicesPtr;
+		public readonly StableIndexMetadata* MetaPtr => (StableIndexMetadata*)_metaAndIndicesPtr;
         
 		/// <summary>
 		/// Sparse storage for Indices.
@@ -56,7 +56,7 @@ namespace Unity.Collections.Specialized
 		/// Offset is capacity * (sizeof(StableIndexMetadata) / sizeof(int)) because
 		/// meta and indices share one SoA allocation: [Meta × capacity][Indices × capacity].
 		/// </summary>
-		public int* IndicesPtr => (int*)_metaAndIndicesPtr + (long)m_capacity * (sizeof(StableIndexMetadata) / sizeof(int));
+		public readonly int* IndicesPtr => (int*)_metaAndIndicesPtr + (long)m_capacity * (sizeof(StableIndexMetadata) / sizeof(int));
 
 		/// <summary>
 		/// The number of active IDs.
@@ -313,7 +313,7 @@ namespace Unity.Collections.Specialized
 		}
 
 		[MethodImpl(MethodImplOptions.AggressiveInlining)]
-		public bool IsValid(int id, int version)
+		public readonly bool IsValid(int id, int version)
 		{
 			if ((uint)id >= (uint)m_capacity)
 				return false;
