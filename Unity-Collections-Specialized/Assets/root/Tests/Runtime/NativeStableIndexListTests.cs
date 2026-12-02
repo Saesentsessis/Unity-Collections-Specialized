@@ -246,6 +246,7 @@ namespace Unity.Collections.Specialized.Tests
             }
         }
 
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
         [Test]
         public void Remove_InvalidHandle_Throws()
         {
@@ -263,6 +264,7 @@ namespace Unity.Collections.Specialized.Tests
                 list.Dispose();
             }
         }
+#endif
 
         [Test]
         public void HandleIndexer_DoesNotInvalidateAsArraySecondaryView()

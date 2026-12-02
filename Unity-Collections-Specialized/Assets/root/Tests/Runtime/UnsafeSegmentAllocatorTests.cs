@@ -231,6 +231,7 @@ namespace Unity.Collections.Specialized.Tests
 			}
 		}
 
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
 		[Test]
 		public void Return_Twice_Throws()
 		{
@@ -247,6 +248,7 @@ namespace Unity.Collections.Specialized.Tests
 				segments.Dispose();
 			}
 		}
+#endif
 
 		// Odd-sized elements: free list links are read and written unaligned.
 		[Test]
