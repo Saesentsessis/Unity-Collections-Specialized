@@ -95,6 +95,7 @@ namespace Unity.Collections.Specialized.Tests
 			}
 		}
 
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
 		[Test]
 		public void Remove_InvalidHandle_ThrowsAndDoesNotBump()
 		{
@@ -114,6 +115,7 @@ namespace Unity.Collections.Specialized.Tests
 				list.Dispose();
 			}
 		}
+#endif
 
 		[Test]
 		public void Set_BumpsOnlyWhenValueChanges()
@@ -139,6 +141,7 @@ namespace Unity.Collections.Specialized.Tests
 			}
 		}
 
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
 		[Test]
 		public void Set_InvalidHandle_Throws()
 		{
@@ -155,6 +158,7 @@ namespace Unity.Collections.Specialized.Tests
 				list.Dispose();
 			}
 		}
+#endif
 
 		[Test]
 		public void SetAt_BumpsOnlyWhenValueChanges()

@@ -70,6 +70,7 @@ covers every live handle, so trimming never invalidates live handles.
 | `NativeGenerationalStableIndexList<T>` | `NativeStableIndexList<T>` plus a `Generation` counter; read-only element access      |
 | `UnsafeStableIndexList<T>`             | Unmanaged pointer-based list for Burst and low-level code                            |
 | `UnsafeGenerationalStableIndexList<T>` | `UnsafeStableIndexList<T>` plus a `Generation` counter; keeps untracked `ref` access  |
+| `UnsafeSegmentAllocator<T>`            | One buffer renting power-of-two blocks (`Segment`) to many small growing arrays (buddy allocator) |
 | `UnsafeSlotAllocator` / `NativeSlotAllocator` | The handle / ID bookkeeping every list is built on, usable on its own         |
 | `StableIndexHandle`                    | Generation-safe handle; stale after the referenced element is removed                |
 
@@ -87,6 +88,40 @@ never bump.
 `UnsafeGenerationalStableIndexList<T>` keeps `ref` accessors for zero-overhead writes; those writes
 are not tracked, so call `BumpGeneration()` after them if observers must notice. The Native variant
 only offers read-only access and writes through `Set` / `SetAt`, so its generation sees every change.
+
+### Many small arrays in one buffer
+
+`UnsafeSegmentAllocator<T>` rents power-of-two blocks of one native buffer, so many short lists that grow
+and shrink (an object's users, adjacency lists) cost no allocation each. It is a buddy allocator: a
+returned block merges with its free buddy, so freed space coalesces back into large blocks, and the
+buffer doubles when no free block is large enough. A `Segment` is an offset and an order, so it stays
+valid when the buffer moves; pointers and spans from `GetUnsafePtr` / `AsSpan` last until the next
+`Rent` or `Resize`.
+
+```csharp
+var segments = new UnsafeSegmentAllocator<int>(64, Allocator.Persistent);
+
+var users = Segment.Null;
+var count = 0;
+
+// Add: grow when full (in place when the block's upper buddy is free).
+if (count == users.Length)
+    segments.Resize(ref users, count + 1);
+segments.ElementAt(users, count++) = userId;
+
+// Remove at index: swap back; return the block with the last element.
+segments.ElementAt(users, index) = segments.ElementAt(users, --count);
+if (count == 0)
+{
+    segments.Return(users);
+    users = Segment.Null;
+}
+
+segments.Dispose();
+```
+
+Blocks hold at least 8 bytes (their free-list links), so `MinOrder` is 1 for 4-byte elements: the
+smallest segment of `int` holds 2.
 
 ## Migrating from 0.1.x
 
@@ -169,7 +204,7 @@ Or manually add the scoped registry to your `Packages/manifest.json`:
 ```json
 {
   "dependencies": {
-    "com.saesentsessis.unity-collections-specialized": "0.3.0"
+    "com.saesentsessis.unity-collections-specialized": "0.3.1"
   },
   "scopedRegistries": [
     {
@@ -186,7 +221,7 @@ Or manually add the scoped registry to your `Packages/manifest.json`:
 ### Method 2: Unity package installer
 
 1. Download the latest `.unitypackage` from [GitHub Releases page](https://github.com/Saesentsessis/Unity-Collections-Specialized/releases).
-   - _Direct Link:_ [Unity-Collections-Specialized-Installer.unitypackage](https://github.com/Saesentsessis/Unity-Collections-Specialized/releases/download/0.3.0/Unity-Collections-Specialized-Installer.unitypackage)
+   - _Direct Link:_ [Unity-Collections-Specialized-Installer.unitypackage](https://github.com/Saesentsessis/Unity-Collections-Specialized/releases/download/0.3.1/Unity-Collections-Specialized-Installer.unitypackage)
 2. Import the downloaded package into your Unity project.
 3. The installer will automatically configure OpenUPM in your `manifest.json` file and install the package dependencies.
 
@@ -203,7 +238,7 @@ https://github.com/Saesentsessis/Unity-Collections-Specialized.git?path=Unity-Co
 You can specify exact release version of this package like this:
 
 ```txt
-https://github.com/Saesentsessis/Unity-Collections-Specialized.git?path=Unity-Collections-Specialized/Assets/root#0.3.0
+https://github.com/Saesentsessis/Unity-Collections-Specialized.git?path=Unity-Collections-Specialized/Assets/root#0.3.1
 ```
 
 ## License

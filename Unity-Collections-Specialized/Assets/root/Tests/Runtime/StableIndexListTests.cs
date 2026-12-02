@@ -159,6 +159,7 @@ namespace Unity.Collections.Specialized.Tests
             Assert.IsFalse(list.IsValid(handle));
         }
 
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
         [Test]
         public void Remove_InvalidHandle_Throws()
         {
@@ -170,6 +171,7 @@ namespace Unity.Collections.Specialized.Tests
             Assert.Throws<ArgumentException>(() => list.Remove(handle));
             Assert.Throws<ArgumentException>(() => list.Remove(StableIndexHandle.Null));
         }
+#endif
 
         [Test]
         public void IsValid_ReturnsFalse_ForNeverAllocatedIndex()

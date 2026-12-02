@@ -67,6 +67,7 @@ namespace Unity.Collections.Specialized.Tests
 			Assert.AreEqual(20, list[b]);
 		}
 
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
 		[Test]
 		public void Remove_InvalidHandle_ThrowsAndDoesNotBump()
 		{
@@ -79,6 +80,7 @@ namespace Unity.Collections.Specialized.Tests
 			Assert.Throws<ArgumentException>(() => list.Remove(handle));
 			Assert.AreEqual(before, list.Generation);
 		}
+#endif
 
 		[Test]
 		public void TryRemove_StaleHandle_ReturnsFalseAndDoesNotBump()
