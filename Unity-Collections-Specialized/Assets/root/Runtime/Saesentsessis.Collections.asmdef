@@ -1,6 +1,6 @@
 {
-    "name": "Unity.Collections.Specialized",
-    "rootNamespace": "Unity.Collections.Specialized",
+    "name": "Saesentsessis.Collections",
+    "rootNamespace": "Saesentsessis.Collections",
     "references": [
         "Unity.Collections",
         "Unity.Burst",

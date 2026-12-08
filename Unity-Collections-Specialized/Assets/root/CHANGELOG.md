@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-08
+
+### Changed
+
+- **Breaking:** the namespace `Unity.Collections.Specialized` is now `Saesentsessis.Collections`, and the assembly
+  `Unity.Collections.Specialized` is now `Saesentsessis.Collections` (tests: `Saesentsessis.Collections.Tests`). Code may
+  no longer sit in namespaces that include Unity's trademark (Asset Store submission guideline 2.5.a). The assembly
+  definition keeps its GUID, so references by GUID still resolve.
+  - **Migration:** replace `using Unity.Collections.Specialized;` with `using Saesentsessis.Collections;`, and in
+    assembly definitions that reference the package by name, `Unity.Collections.Specialized` with
+    `Saesentsessis.Collections`.
+- The installer's namespace and assemblies follow: `Saesentsessis.Collections.Installer`.
+- `package.json` declares `unityRelease` `20f1` (minimum Unity 2022.3.20f1).
+
 ## [0.3.1] - 2026-12-02
 
 ### Added
@@ -102,6 +116,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `StableIndexHandle` for generation-safe references into collections.
 - Dependencies on `com.unity.collections` 2.0.0 and `com.unity.burst` 1.8.0.
 
+[0.4.0]: https://github.com/Saesentsessis/Unity-Collections-Specialized/compare/0.3.1...0.4.0
 [0.3.1]: https://github.com/Saesentsessis/Unity-Collections-Specialized/compare/0.3.0...0.3.1
 [0.3.0]: https://github.com/Saesentsessis/Unity-Collections-Specialized/compare/0.2.0...0.3.0
 [0.2.0]: https://github.com/Saesentsessis/Unity-Collections-Specialized/compare/0.1.1...0.2.0

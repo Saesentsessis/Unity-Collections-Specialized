@@ -11,7 +11,7 @@ using System.IO;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace Unity.Collections.Specialized.Installer.Tests
+namespace Saesentsessis.Collections.Installer.Tests
 {
     public class ManifestInstallerTests
     {

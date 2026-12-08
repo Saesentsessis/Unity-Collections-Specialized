@@ -12,8 +12,9 @@
         "Stable Index",
         "Burst"
     ],
-    "version": "0.3.1",
+    "version": "0.4.0",
     "unity": "2022.3",
+    "unityRelease": "20f1",
     "description": "Specialized collection types with stable index handles for Unity.Collections and Burst, including StableIndexList, NativeStableIndexList, and UnsafeStableIndexList.",
     "dependencies": {
         "com.unity.collections": "2.1.4",

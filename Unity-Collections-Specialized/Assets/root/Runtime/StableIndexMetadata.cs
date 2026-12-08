@@ -1,6 +1,6 @@
 ﻿using System.Runtime.InteropServices;
 
-namespace Unity.Collections.Specialized
+namespace Saesentsessis.Collections
 {
     [StructLayout(LayoutKind.Sequential, Pack = 4, Size = 8)]
     public struct StableIndexMetadata

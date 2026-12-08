@@ -10,7 +10,7 @@ using UnityEngine;
 using UnityEditor;
 using System.IO;
 
-namespace Unity.Collections.Specialized.Installer
+namespace Saesentsessis.Collections.Installer
 {
     public static class PackageExporter
     {

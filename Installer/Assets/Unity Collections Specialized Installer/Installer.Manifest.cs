@@ -11,8 +11,8 @@ using System.IO;
 using UnityEngine;
 using System.Runtime.CompilerServices;
 
-[assembly: InternalsVisibleTo("Unity.Collections.Specialized.Installer.Tests")]
-namespace Unity.Collections.Specialized.Installer
+[assembly: InternalsVisibleTo("Saesentsessis.Collections.Installer.Tests")]
+namespace Saesentsessis.Collections.Installer
 {
     public static partial class Installer
     {

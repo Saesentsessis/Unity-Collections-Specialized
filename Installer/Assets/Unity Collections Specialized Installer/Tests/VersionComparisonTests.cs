@@ -10,11 +10,11 @@
 using System.IO;
 using NUnit.Framework;
 
-namespace Unity.Collections.Specialized.Installer.Tests
+namespace Saesentsessis.Collections.Installer.Tests
 {
     public class VersionComparisonTests
     {
-        const string TestManifestPath = "Temp/Unity.Collections.Specialized.Installer.Tests/test_manifest.json";
+        const string TestManifestPath = "Temp/Saesentsessis.Collections.Installer.Tests/test_manifest.json";
         const string PackageId = "com.saesentsessis.unity-soa-generator";
 
         [SetUp]

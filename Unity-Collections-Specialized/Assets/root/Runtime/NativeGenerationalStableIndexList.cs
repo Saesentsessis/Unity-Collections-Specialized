@@ -2,10 +2,11 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Unity.Burst;
+using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Jobs;
 
-namespace Unity.Collections.Specialized
+namespace Saesentsessis.Collections
 {
 	/// <summary>
 	/// Safety-checked stable-index list with a generation counter and <b>read-only</b> element access.

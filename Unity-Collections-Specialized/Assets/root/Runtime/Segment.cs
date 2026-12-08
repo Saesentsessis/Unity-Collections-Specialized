@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Runtime.CompilerServices;
 
-namespace Unity.Collections.Specialized
+namespace Saesentsessis.Collections
 {
 	/// <summary>
 	/// A block of elements rented from an <see cref="UnsafeSegmentAllocator{T}"/>: where it starts in the allocator's
