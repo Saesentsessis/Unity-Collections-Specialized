@@ -1,8 +1,9 @@
 ﻿#if ENABLE_UNITY_COLLECTIONS_CHECKS
 using System.Runtime.CompilerServices;
+using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 
-namespace Unity.Collections.Specialized
+namespace Saesentsessis.Collections
 {
     /// <summary>
     /// Shared safety-system boilerplate for this package's <c>[NativeContainer]</c> types.

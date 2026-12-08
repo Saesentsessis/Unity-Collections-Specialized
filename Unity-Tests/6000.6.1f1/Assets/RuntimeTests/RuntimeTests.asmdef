@@ -1,12 +1,11 @@
 {
-    "name": "Unity.Collections.Specialized.Installer.Tests",
+    "name": "RuntimeTests",
     "rootNamespace": "",
     "references": [
-        "Unity.Collections.Specialized.Installer"
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
     ],
-    "includePlatforms": [
-        "Editor"
-    ],
+    "includePlatforms": [],
     "excludePlatforms": [],
     "allowUnsafeCode": false,
     "overrideReferences": true,

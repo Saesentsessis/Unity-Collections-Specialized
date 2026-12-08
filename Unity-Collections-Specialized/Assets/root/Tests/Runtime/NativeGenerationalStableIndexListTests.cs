@@ -1,8 +1,9 @@
 ﻿using System;
 using NUnit.Framework;
+using Unity.Collections;
 using Unity.Jobs;
 
-namespace Unity.Collections.Specialized.Tests
+namespace Saesentsessis.Collections.Tests
 {
 	/// <summary>
 	/// Storage / handle behaviour is the wrapped <see cref="NativeStableIndexList{T}"/>'s (see <see cref="NativeStableIndexListTests"/>).

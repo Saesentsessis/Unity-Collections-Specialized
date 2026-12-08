@@ -1,7 +1,7 @@
 ﻿using System;
 using Unity.Burst;
 
-namespace Unity.Collections.Specialized
+namespace Saesentsessis.Collections
 {
     public readonly struct StableIndexHandle : IEquatable<StableIndexHandle>
     {

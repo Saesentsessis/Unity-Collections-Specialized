@@ -3,7 +3,7 @@ using System.Linq;
 using NUnit.Framework;
 using Unity.Collections;
 
-namespace Unity.Collections.Specialized.Tests
+namespace Saesentsessis.Collections.Tests
 {
     public class StableIndexListTests
     {

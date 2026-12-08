@@ -1,8 +1,9 @@
 ﻿using System;
 using System.Runtime.CompilerServices;
+using Unity.Collections;
 using Unity.Mathematics;
 
-namespace Unity.Collections.Specialized
+namespace Saesentsessis.Collections
 {
     /// <summary>
     /// Managed stable-index list. Elements live in a managed <c>T[]</c> (any <typeparamref name="T"/>, including reference types);

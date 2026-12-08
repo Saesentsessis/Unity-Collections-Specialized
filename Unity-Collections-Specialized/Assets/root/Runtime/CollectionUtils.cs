@@ -3,10 +3,11 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Unity.Burst.CompilerServices;
+using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using UnityEngine.Scripting;
 
-namespace Unity.Collections.Specialized
+namespace Saesentsessis.Collections
 {
     public static class CollectionUtils
     {

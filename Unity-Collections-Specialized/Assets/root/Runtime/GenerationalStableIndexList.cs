@@ -1,8 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using Unity.Collections;
 
-namespace Unity.Collections.Specialized
+namespace Saesentsessis.Collections
 {
 	/// <summary>
 	/// <see cref="StableIndexList{T}"/> plus a generation counter that changes whenever the contents change.

@@ -1,6 +1,6 @@
 using NUnit.Framework;
 
-namespace Unity.Collections.Specialized.Tests
+namespace Saesentsessis.Collections.Tests
 {
     public class StableIndexHandleTests
     {

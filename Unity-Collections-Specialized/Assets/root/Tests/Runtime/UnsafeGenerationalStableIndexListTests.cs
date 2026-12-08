@@ -1,7 +1,8 @@
 ﻿using System.Reflection;
 using NUnit.Framework;
+using Unity.Collections;
 
-namespace Unity.Collections.Specialized.Tests
+namespace Saesentsessis.Collections.Tests
 {
 	/// <summary>
 	/// Storage / handle behaviour is the wrapped <see cref="UnsafeStableIndexList{T}"/>'s (see <see cref="UnsafeStableIndexListTests"/>).

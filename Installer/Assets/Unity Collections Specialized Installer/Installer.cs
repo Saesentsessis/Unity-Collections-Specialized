@@ -10,13 +10,13 @@
 using UnityEditor;
 using UnityEngine;
 
-namespace Unity.Collections.Specialized.Installer
+namespace Saesentsessis.Collections.Installer
 {
     [InitializeOnLoad]
     public static partial class Installer
     {
         public const string PackageId = "com.saesentsessis.unity-collections-specialized";
-        public const string Version = "0.3.1";
+        public const string Version = "0.4.0";
 
         static Installer()
         {

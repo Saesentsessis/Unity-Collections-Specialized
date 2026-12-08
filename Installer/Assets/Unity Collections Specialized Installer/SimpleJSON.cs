@@ -40,7 +40,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 
-namespace Unity.Collections.Specialized.Installer
+namespace Saesentsessis.Collections.Installer
 {
     public enum JSONNodeType
     {

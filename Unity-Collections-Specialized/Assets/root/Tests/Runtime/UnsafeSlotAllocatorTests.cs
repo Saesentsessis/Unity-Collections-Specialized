@@ -1,7 +1,8 @@
 ﻿using System;
 using NUnit.Framework;
+using Unity.Collections;
 
-namespace Unity.Collections.Specialized.Tests
+namespace Saesentsessis.Collections.Tests
 {
 	public class UnsafeSlotAllocatorTests
 	{
