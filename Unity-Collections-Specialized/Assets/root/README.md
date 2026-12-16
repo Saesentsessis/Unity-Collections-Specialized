@@ -45,7 +45,7 @@ to data access using `IsValid(handle)` method.
 
 By deliberately omitting mandatory bounds and version-checking during the actual
 `list[handle]` retrieval, the API guarantees **zero-overhead access** in performance
-critical sections, where the caller can already assure the handle validity.
+critical sections, where the caller can already guarantee the handle validity.
 
 Native and managed `Remove` throw on invalid handles when
 `ENABLE_UNITY_COLLECTIONS_CHECKS` is enabled. Unsafe `Remove` validates through the
@@ -62,6 +62,23 @@ Prefer `Add` / `Remove` for normal handle-oriented lifecycle; use `Length` /
 
 `SetCapacity` only grows. `TrimExcess` shrinks to the smallest ID space that still
 covers every live handle, so trimming never invalidates live handles.
+
+### Batch removal
+
+`RemoveRange` removes many handles in one call, with the same result as calling `Remove`
+for each handle in order. It keeps the list's bookkeeping in registers for the whole
+batch and writes the length back once, so it beats a loop of `Remove`. It returns how
+many elements it removed.
+
+```csharp
+// NativeArray<StableIndexHandle> or ReadOnlySpan<StableIndexHandle>; unsafe lists also take a pointer and a count.
+var removed = list.RemoveRange(handlesToRemove);
+```
+
+Unsafe `RemoveRange` skips invalid, stale and repeated handles. Native and managed
+`RemoveRange` throw before removing anything when a handle is invalid, stale or repeated
+and `ENABLE_UNITY_COLLECTIONS_CHECKS` is enabled, like `Remove`. The generational lists
+bump their generation once per batch.
 
 ## Key types
 
@@ -193,6 +210,23 @@ Debug.Log(list.Length); // 0
 list.Dispose();
 ```
 
+## Benchmarks
+
+The package's **Benchmarks** sample (Package Manager > Unity Collections Specialized >
+Samples) measures these collections against the usual alternatives: `NativeHashMap` /
+`UnsafeHashMap` / `Dictionary` with increasing keys, a list with a free list and
+generations, and a swap-back list without stable handles; `UnsafeSegmentAllocator<T>`
+against one `UnsafeList` per list, `NativeParallelMultiHashMap` and a flat array. Sizes run
+from 1,000 to 1,000,000 elements of 4 and 64 bytes, in Burst jobs and in plain C#. Besides
+timings, it reports memory per element and the number of allocations each container holds.
+
+After importing it, run it from **Tools > Saesentsessis > Collections Benchmarks**: in the
+Editor with Burst safety checks on or off, or as a release IL2CPP player built from the same
+menu (C++ Master, faster-runtime code generation). The Editor writes its CSV report to
+`Logs/CollectionsBenchmarks/`; the player writes to its persistent data path, or to the
+path given by `-benchmarkOutput`. Prefer the player's numbers: in the Editor, plain C#
+runs on Mono and always with collection checks, whatever the Burst safety setting.
+
 ## Requirements
 
 - Unity **2022.3.20f1** or newer
@@ -214,7 +248,7 @@ Or manually add the scoped registry to your `Packages/manifest.json`:
 ```json
 {
   "dependencies": {
-    "com.saesentsessis.unity-collections-specialized": "0.4.0"
+    "com.saesentsessis.unity-collections-specialized": "0.4.1"
   },
   "scopedRegistries": [
     {
@@ -231,7 +265,7 @@ Or manually add the scoped registry to your `Packages/manifest.json`:
 ### Method 2: Unity package installer
 
 1. Download the latest `.unitypackage` from [GitHub Releases page](https://github.com/Saesentsessis/Unity-Collections-Specialized/releases).
-   - _Direct Link:_ [Unity-Collections-Specialized-Installer.unitypackage](https://github.com/Saesentsessis/Unity-Collections-Specialized/releases/download/0.4.0/Unity-Collections-Specialized-Installer.unitypackage)
+   - _Direct Link:_ [Unity-Collections-Specialized-Installer.unitypackage](https://github.com/Saesentsessis/Unity-Collections-Specialized/releases/download/0.4.1/Unity-Collections-Specialized-Installer.unitypackage)
 2. Import the downloaded package into your Unity project.
 3. The installer will automatically configure OpenUPM in your `manifest.json` file and install the package dependencies.
 
@@ -248,7 +282,7 @@ https://github.com/Saesentsessis/Unity-Collections-Specialized.git?path=Unity-Co
 You can specify exact release version of this package like this:
 
 ```txt
-https://github.com/Saesentsessis/Unity-Collections-Specialized.git?path=Unity-Collections-Specialized/Assets/root#0.4.0
+https://github.com/Saesentsessis/Unity-Collections-Specialized.git?path=Unity-Collections-Specialized/Assets/root#0.4.1
 ```
 
 ## License

@@ -76,6 +76,20 @@ namespace Saesentsessis.Collections
 			return true;
 		}
 
+		/// <summary>
+		/// Removes the element of every handle using swap-back, in order (see
+		/// <see cref="StableIndexList{T}.RemoveRange"/>). Bumps the generation once if anything was removed.
+		/// </summary>
+		/// <returns>The number of elements removed.</returns>
+		public int RemoveRange(ReadOnlySpan<StableIndexHandle> handles)
+		{
+			var removed = _list.RemoveRange(handles);
+			if (removed > 0)
+				BumpGeneration();
+
+			return removed;
+		}
+
 		[MethodImpl(MethodImplOptions.AggressiveInlining)]
 		public bool IsValid(in StableIndexHandle handle) => _list.IsValid(in handle);
 
