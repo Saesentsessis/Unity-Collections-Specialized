@@ -51,6 +51,7 @@ namespace Saesentsessis.Collections
 	/// bookkeeping after a growth, so keep one instance (a field passed by <c>ref</c>).
 	/// </para>
 	/// </remarks>
+	[NoAlias]
 	public unsafe struct UnsafeSegmentAllocator<T> : INativeDisposable where T : unmanaged
 	{
 		/// <summary>
@@ -64,6 +65,7 @@ namespace Saesentsessis.Collections
 		/// The elements; free blocks hold their list links instead.
 		/// </summary>
 		[NativeDisableUnsafePtrRestriction]
+		[NoAlias]
 		private T* m_buffer;
 
 		/// <summary>
@@ -71,12 +73,20 @@ namespace Saesentsessis.Collections
 		/// block starting there, 0 when none starts there].
 		/// </summary>
 		[NativeDisableUnsafePtrRestriction]
+		[NoAlias]
 		private int* m_meta;
 
 		private int m_capacity;
 		private int m_capacityOrder;
 		private int m_minOrder;
 		private int m_rentedLength;
+
+		/// <summary>
+		/// Bit <c>order</c> set while that order's free list is not empty, so <see cref="FindFreeOrder"/> is one bit scan
+		/// instead of a walk over the heads.
+		/// </summary>
+		private uint m_freeOrders;
+
 		private AllocatorManager.AllocatorHandle m_allocator;
 
 		/// <param name="initialCapacity">Elements to allocate at first, rounded up to a power of two (and to at least
@@ -87,6 +97,7 @@ namespace Saesentsessis.Collections
 			m_meta = null;
 			m_allocator = allocator;
 			m_rentedLength = 0;
+			m_freeOrders = 0;
 			m_minOrder = MinOrderFor(sizeof(T));
 
 			CheckLength(initialCapacity);
@@ -340,6 +351,7 @@ namespace Saesentsessis.Collections
 			m_capacity = 0;
 			m_capacityOrder = 0;
 			m_rentedLength = 0;
+			m_freeOrders = 0;
 		}
 
 		/// <summary>
@@ -352,18 +364,14 @@ namespace Saesentsessis.Collections
 
 			UnsafeUtility.MemClear(States, m_capacity >> m_minOrder);
 			m_rentedLength = 0;
+			m_freeOrders = 0;
 			PushFree(0, m_capacityOrder);
 		}
 
 		private readonly int FindFreeOrder(int order)
 		{
-			for (var candidate = order; candidate <= m_capacityOrder; candidate++)
-			{
-				if (Heads[candidate] != NoBlock)
-					return candidate;
-			}
-
-			return NoBlock;
+			var candidates = m_freeOrders & (~0u << order);
+			return candidates == 0 ? NoBlock : math.tzcnt(candidates);
 		}
 
 		[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -428,6 +436,7 @@ namespace Saesentsessis.Collections
 				SetPrevious(head, offset);
 
 			Heads[order] = offset;
+			m_freeOrders |= 1u << order;
 			States[offset >> m_minOrder] = (byte)(order + 1);
 		}
 
@@ -435,9 +444,15 @@ namespace Saesentsessis.Collections
 		{
 			GetLinks(offset, out var previous, out var next);
 			if (previous != NoBlock)
+			{
 				SetNext(previous, next);
+			}
 			else
+			{
 				Heads[order] = next;
+				if (next == NoBlock)
+					m_freeOrders &= ~(1u << order);
+			}
 
 			if (next != NoBlock)
 				SetPrevious(next, previous);

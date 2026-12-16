@@ -12,12 +12,19 @@
         "Stable Index",
         "Burst"
     ],
-    "version": "0.4.0",
+    "version": "0.4.1",
     "unity": "2022.3",
     "unityRelease": "20f1",
     "description": "Specialized collection types with stable index handles for Unity.Collections and Burst, including StableIndexList, NativeStableIndexList, and UnsafeStableIndexList.",
     "dependencies": {
         "com.unity.collections": "2.1.4",
         "com.unity.burst": "1.8.0"
-    }
+    },
+    "samples": [
+        {
+            "displayName": "Benchmarks",
+            "description": "Measures the stable-index lists and the segment allocator against Unity's containers and the usual alternatives (Burst jobs and plain C#), in the Editor or in a release player.",
+            "path": "Samples~/Benchmarks"
+        }
+    ]
 }

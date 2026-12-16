@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-16
+
+### Added
+
+- `RemoveRange` on every stable-index list and on `UnsafeSlotAllocator`: removes a batch of handles in one call, with the same result as calling `Remove` for each handle in order, and returns how many elements it removed. The batch keeps the list's bookkeeping in registers and writes the length back once, so it beats a loop of `Remove` (measured on an i5-11400F: up to about 20% in Burst while the list fits the CPU caches; 1.3 to 1.7 times for `StableIndexList<T>` in an IL2CPP player).
+  - `UnsafeStableIndexList<T>`, `UnsafeGenerationalStableIndexList<T>` and `UnsafeSlotAllocator`: `RemoveRange(StableIndexHandle* handles, int count)` and `RemoveRange(ReadOnlySpan<StableIndexHandle>)`. Invalid, stale and repeated handles are skipped.
+  - `NativeStableIndexList<T>` and `NativeGenerationalStableIndexList<T>`: `RemoveRange(NativeArray<StableIndexHandle>)` and `RemoveRange(ReadOnlySpan<StableIndexHandle>)`.
+  - `StableIndexList<T>` and `GenerationalStableIndexList<T>`: `RemoveRange(ReadOnlySpan<StableIndexHandle>)`.
+  - Native and managed `RemoveRange` throw before removing anything when a handle is invalid, stale or repeated and `ENABLE_UNITY_COLLECTIONS_CHECKS` is defined, like `Remove`; without checks such handles are skipped.
+  - Generational lists bump `Generation` once per batch that removed anything.
+- **Benchmarks** sample (Package Manager > Unity Collections Specialized > Samples). It measures the stable-index lists against `NativeHashMap` / `UnsafeHashMap` / `Dictionary`, a list with a free list and generations, and a swap-back list without stable handles, and `UnsafeSegmentAllocator<T>` against one `UnsafeList` per list, `NativeParallelMultiHashMap` and a flat array; 1,000 to 1,000,000 elements of 4 and 64 bytes, in Burst jobs and in plain C#: add, remove, `RemoveRange`, lookup, `IsValid` on a mix of live and stale handles, iteration, a churn workload, and memory per element with the number of allocations. It runs in the Editor (Burst safety checks on or off) from **Tools > Saesentsessis > Collections Benchmarks**, or builds a release IL2CPP player (C++ Master, faster-runtime code generation by default), and writes a CSV report.
+
+### Changed
+
+- `IsValid` on every stable-index list and slot allocator no longer branches on whether a handle is stale, so checks over handles that mix live and stale ones in no particular order no longer mispredict: about 4 times faster in Burst (4.1 to 0.9 ns per check at 1,000 elements) and 2.4 times in plain C#.
+- Faster `Add` and `Remove` in Burst-compiled code: the unsafe lists, the slot allocator and the segment allocator are marked `[NoAlias]`, `Add` writes through the dense index the slot allocator returns, and `Release` no longer stores a value it then overwrites.
+- `UnsafeSegmentAllocator<T>` finds a free block with one bit scan over a mask of non-empty free lists instead of checking the free lists order by order.
+
 ## [0.4.0] - 2026-12-08
 
 ### Changed
@@ -116,6 +134,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `StableIndexHandle` for generation-safe references into collections.
 - Dependencies on `com.unity.collections` 2.0.0 and `com.unity.burst` 1.8.0.
 
+[0.4.1]: https://github.com/Saesentsessis/Unity-Collections-Specialized/compare/0.4.0...0.4.1
 [0.4.0]: https://github.com/Saesentsessis/Unity-Collections-Specialized/compare/0.3.1...0.4.0
 [0.3.1]: https://github.com/Saesentsessis/Unity-Collections-Specialized/compare/0.3.0...0.3.1
 [0.3.0]: https://github.com/Saesentsessis/Unity-Collections-Specialized/compare/0.2.0...0.3.0

@@ -42,6 +42,7 @@ namespace Saesentsessis.Collections
     /// <item><see cref="Resize"/> re-uses pre-minted IDs; handed-out IDs are not necessarily equal to dense indices.</item>
     /// </list>
     /// </remarks>
+    [NoAlias]
     [StructLayout(LayoutKind.Sequential)]
     public unsafe struct UnsafeStableIndexList<T>
         : INativeDisposable
@@ -66,11 +67,13 @@ namespace Saesentsessis.Collections
         /// Dense storage for data. Capacity is always <see cref="Capacity"/>.
         /// </summary>
         [NativeDisableUnsafePtrRestriction]
+        [NoAlias]
         public T* DataPtr;
 
         /// <summary>
         /// Stable ID / version bookkeeping (dense metadata + sparse indices).
         /// </summary>
+        [NoAlias]
         internal UnsafeSlotAllocator m_slots;
 
         public UnsafeStableIndexList(int initialCapacity, AllocatorManager.AllocatorHandle allocator, NativeArrayOptions options = NativeArrayOptions.UninitializedMemory)
@@ -183,8 +186,8 @@ namespace Saesentsessis.Collections
             if (m_slots.m_length == m_slots.m_capacity)
                 Grow();
 
-            var id = m_slots.Allocate(out var version);
-            DataPtr[m_slots.m_length - 1] = value;
+            var id = m_slots.AllocateWithinCapacity(out var version, out var denseIndex);
+            DataPtr[denseIndex] = value;
 
             return new StableIndexHandle(id, version);
         }
@@ -209,6 +212,28 @@ namespace Saesentsessis.Collections
                 DataPtr[removedDense] = DataPtr[movedFromDense];
 
             return true;
+        }
+
+        /// <summary>
+        /// Removes the element of every valid handle using swap-back, in order: the same result as
+        /// <see cref="TryRemove"/> for each handle, faster for many (the list's bookkeeping stays in registers for the
+        /// whole batch). Invalid and stale handles are skipped, and so is a handle that appears again after its first
+        /// removal.
+        /// </summary>
+        /// <param name="handles">The handles; must not point into this list's memory.</param>
+        /// <param name="count">The number of handles.</param>
+        /// <returns>The number of elements removed.</returns>
+        public int RemoveRange([NoAlias] StableIndexHandle* handles, int count)
+        {
+            var mover = new MoveDenseData<T>(DataPtr);
+            return m_slots.ReleaseRange(handles, count, ref mover);
+        }
+
+        /// <inheritdoc cref="RemoveRange(StableIndexHandle*, int)"/>
+        public int RemoveRange(ReadOnlySpan<StableIndexHandle> handles)
+        {
+            fixed (StableIndexHandle* pointer = handles)
+                return RemoveRange(pointer, handles.Length);
         }
 
         /// <summary>

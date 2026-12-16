@@ -16,7 +16,7 @@ namespace Saesentsessis.Collections.Installer
     public static partial class Installer
     {
         public const string PackageId = "com.saesentsessis.unity-collections-specialized";
-        public const string Version = "0.4.0";
+        public const string Version = "0.4.1";
 
         static Installer()
         {

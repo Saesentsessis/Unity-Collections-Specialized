@@ -1,0 +1,20 @@
+{
+    "name": "Saesentsessis.Collections.Benchmarks.Editor",
+    "rootNamespace": "Saesentsessis.Collections.Benchmarks.Editor",
+    "references": [
+        "Saesentsessis.Collections.Benchmarks",
+        "Unity.Burst",
+        "Unity.Collections"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
