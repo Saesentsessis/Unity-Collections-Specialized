@@ -27,13 +27,15 @@ namespace Saesentsessis.Collections.Benchmarks.SmallLists
 		[NoAlias]
 		private int* _counts;
 		private int _listCount;
+		private AllocatorManager.AllocatorHandle _allocator;
 
-		public void Create(int listCount, int elementHint)
+		public void Create(int listCount, int elementHint, AllocatorManager.AllocatorHandle allocator)
 		{
 			_listCount = listCount;
-			_segments = UnsafeBox.Allocate(new UnsafeSegmentAllocator<T>(elementHint, Allocator.Persistent));
-			_lists = (Segment*)UnsafeUtility.Malloc((long)listCount * sizeof(Segment), UnsafeUtility.AlignOf<Segment>(), Allocator.Persistent);
-			_counts = (int*)UnsafeUtility.Malloc((long)listCount * sizeof(int), UnsafeUtility.AlignOf<int>(), Allocator.Persistent);
+			_allocator = allocator;
+			_segments = UnsafeBox.Allocate(new UnsafeSegmentAllocator<T>(elementHint, allocator));
+			_lists = AllocatorManager.Allocate<Segment>(allocator, listCount);
+			_counts = AllocatorManager.Allocate<int>(allocator, listCount);
 			UnsafeUtility.MemClear(_lists, (long)listCount * sizeof(Segment));
 			UnsafeUtility.MemClear(_counts, (long)listCount * sizeof(int));
 		}
@@ -83,8 +85,8 @@ namespace Saesentsessis.Collections.Benchmarks.SmallLists
 
 			_segments->Dispose();
 			UnsafeBox.Free(_segments);
-			UnsafeUtility.Free(_lists, Allocator.Persistent);
-			UnsafeUtility.Free(_counts, Allocator.Persistent);
+			AllocatorManager.Free(_allocator, _lists, _listCount);
+			AllocatorManager.Free(_allocator, _counts, _listCount);
 			_segments = null;
 			_lists = null;
 			_counts = null;

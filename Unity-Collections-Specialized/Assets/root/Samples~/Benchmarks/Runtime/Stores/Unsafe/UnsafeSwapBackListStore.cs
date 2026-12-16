@@ -18,7 +18,8 @@ namespace Saesentsessis.Collections.Benchmarks.Stores.Unsafe
 
 		public bool HasStableHandles => false;
 
-		public void Create(int capacity) => _list = UnsafeList<T>.Create(capacity, Allocator.Persistent);
+		public void Create(int capacity, AllocatorManager.AllocatorHandle allocator) =>
+			_list = UnsafeList<T>.Create(capacity, allocator);
 
 		public BenchmarkHandle Add(in T value)
 		{
@@ -37,6 +38,8 @@ namespace Saesentsessis.Collections.Benchmarks.Stores.Unsafe
 		}
 
 		public T Get(in BenchmarkHandle handle) => (*_list)[handle.Id];
+
+		public bool IsValid(in BenchmarkHandle handle) => (uint)handle.Id < (uint)_list->Length;
 
 		public long Sum()
 		{

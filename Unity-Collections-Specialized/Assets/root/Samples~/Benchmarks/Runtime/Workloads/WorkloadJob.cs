@@ -54,6 +54,13 @@ namespace Saesentsessis.Collections.Benchmarks.Workloads
 				case BenchmarkOperation.PrepareLookups:
 					BenchmarkWorkloads.PrepareLookups(handles, lookups, Lookups.Length, Count, Store.HasStableHandles, Seed);
 					break;
+				case BenchmarkOperation.PrepareValidation:
+					Result[0] = BenchmarkWorkloads.PrepareValidation<TStore, T>(ref Store, handles, lookups, Lookups.Length, Count,
+						Seed);
+					break;
+				case BenchmarkOperation.Validate:
+					Result[0] = BenchmarkWorkloads.Validate<TStore, T>(ref Store, lookups, Lookups.Length);
+					break;
 				case BenchmarkOperation.Lookup:
 					Result[0] = BenchmarkWorkloads.Lookup<TStore, T>(ref Store, lookups, Lookups.Length);
 					break;

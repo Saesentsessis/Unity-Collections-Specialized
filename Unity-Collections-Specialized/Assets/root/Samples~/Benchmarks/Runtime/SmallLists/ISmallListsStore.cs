@@ -1,4 +1,5 @@
 using Saesentsessis.Collections.Benchmarks.Values;
+using Unity.Collections;
 
 namespace Saesentsessis.Collections.Benchmarks.SmallLists
 {
@@ -10,7 +11,11 @@ namespace Saesentsessis.Collections.Benchmarks.SmallLists
 	public interface ISmallListsStore<T> where T : unmanaged, IBenchmarkValue<T>
 	{
 		/// <summary>Allocates <paramref name="listCount"/> empty lists; <paramref name="elementHint"/> is the expected total.</summary>
-		void Create(int listCount, int elementHint);
+		/// <summary>
+		/// Creates <paramref name="listCount"/> empty lists, allocating from <paramref name="allocator"/> (the memory
+		/// measurement passes a counting allocator).
+		/// </summary>
+		void Create(int listCount, int elementHint, AllocatorManager.AllocatorHandle allocator);
 
 		/// <summary>Appends to one list. False when the layout has no room left in that list (the flat array only).</summary>
 		bool Append(int list, in T value);

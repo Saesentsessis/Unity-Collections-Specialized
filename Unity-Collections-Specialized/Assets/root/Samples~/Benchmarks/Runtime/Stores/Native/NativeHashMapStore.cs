@@ -18,9 +18,9 @@ namespace Saesentsessis.Collections.Benchmarks.Stores.Native
 
 		public bool HasStableHandles => true;
 
-		public void Create(int capacity)
+		public void Create(int capacity, AllocatorManager.AllocatorHandle allocator)
 		{
-			_map = new NativeHashMap<int, T>(capacity, Allocator.Persistent);
+			_map = new NativeHashMap<int, T>(capacity, allocator);
 			_nextKey = new NativeArray<int>(1, Allocator.Persistent);
 		}
 
@@ -46,6 +46,8 @@ namespace Saesentsessis.Collections.Benchmarks.Stores.Native
 			_map.TryGetValue(handle.Id, out var value);
 			return value;
 		}
+
+		public bool IsValid(in BenchmarkHandle handle) => _map.ContainsKey(handle.Id);
 
 		public long Sum()
 		{

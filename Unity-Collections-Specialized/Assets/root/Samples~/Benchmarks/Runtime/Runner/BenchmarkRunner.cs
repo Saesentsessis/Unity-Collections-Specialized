@@ -10,6 +10,7 @@ using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Jobs;
 using Unity.Mathematics;
+using UnityEngine;
 
 namespace Saesentsessis.Collections.Benchmarks.Runner
 {
@@ -36,7 +37,8 @@ namespace Saesentsessis.Collections.Benchmarks.Runner
 		private static readonly BenchmarkOperation[] StoreOperations =
 		{
 			BenchmarkOperation.Add, BenchmarkOperation.Remove, BenchmarkOperation.RemoveRange, BenchmarkOperation.Lookup,
-			BenchmarkOperation.Iterate, BenchmarkOperation.Churn,
+			BenchmarkOperation.Validate, BenchmarkOperation.Iterate, BenchmarkOperation.Churn, BenchmarkOperation.MemoryGrown,
+			BenchmarkOperation.MemoryPresized,
 		};
 
 		private static readonly BenchmarkOperation[] RemovalSweepOperations =
@@ -46,12 +48,14 @@ namespace Saesentsessis.Collections.Benchmarks.Runner
 
 		private static readonly SmallListsOperation[] SmallListsOperations =
 		{
-			SmallListsOperation.Append, SmallListsOperation.Churn, SmallListsOperation.Iterate,
+			SmallListsOperation.Append, SmallListsOperation.Churn, SmallListsOperation.Iterate, SmallListsOperation.Memory,
 		};
 
 		private readonly BenchmarkSettings _settings;
 		private NativeList<BenchmarkCase> _cases;
 		private double _jobOverheadNanoseconds = -1;
+		private AllocatorHelper<CountingAllocator> _counting;
+		private bool _countingCreated;
 
 		public BenchmarkRunner(in BenchmarkSettings settings)
 		{
@@ -86,13 +90,17 @@ namespace Saesentsessis.Collections.Benchmarks.Runner
 		{
 			if (benchmarkCase.Tier == BenchmarkTier.SmallLists)
 			{
-				return (SmallListsOperation)benchmarkCase.Operation == SmallListsOperation.Iterate
-					? "ns per element visited"
-					: "ns per operation";
+				return (SmallListsOperation)benchmarkCase.Operation switch
+				{
+					SmallListsOperation.Iterate => "ns per element visited",
+					SmallListsOperation.Memory => "bytes per element",
+					_ => "ns per operation",
+				};
 			}
 
 			return (BenchmarkOperation)benchmarkCase.Operation switch
 			{
+				BenchmarkOperation.MemoryGrown or BenchmarkOperation.MemoryPresized => "bytes per element",
 				BenchmarkOperation.Iterate => "ns per element visited",
 				BenchmarkOperation.Churn => "ns per element per frame",
 				_ => "ns per operation",
@@ -181,7 +189,13 @@ namespace Saesentsessis.Collections.Benchmarks.Runner
 				foreach (var size in sizes)
 				{
 					foreach (var operation in operations)
+					{
+						// Validate needs stable handles; the swap-back list has none.
+						if (operation == BenchmarkOperation.Validate && store == BenchmarkStoreKind.SwapBackList)
+							continue;
+
 						_cases.Add(new BenchmarkCase(tier, store, value, size, (byte)operation));
+					}
 				}
 			}
 		}
@@ -193,43 +207,135 @@ namespace Saesentsessis.Collections.Benchmarks.Runner
 				case BenchmarkTier.Unsafe:
 					return benchmarkCase.Store switch
 					{
-						BenchmarkStoreKind.StableIndexList => MeasureJob<UnsafeStableIndexListStore<T>, T>(benchmarkCase),
+						BenchmarkStoreKind.StableIndexList => MeasureJobStore<UnsafeStableIndexListStore<T>, T>(benchmarkCase),
 						BenchmarkStoreKind.GenerationalStableIndexList =>
-							MeasureJob<UnsafeGenerationalStableIndexListStore<T>, T>(benchmarkCase),
-						BenchmarkStoreKind.HashMap => MeasureJob<UnsafeHashMapStore<T>, T>(benchmarkCase),
-						BenchmarkStoreKind.FreeList => MeasureJob<UnsafeFreeListStore<T>, T>(benchmarkCase),
-						_ => MeasureJob<UnsafeSwapBackListStore<T>, T>(benchmarkCase),
+							MeasureJobStore<UnsafeGenerationalStableIndexListStore<T>, T>(benchmarkCase),
+						BenchmarkStoreKind.HashMap => MeasureJobStore<UnsafeHashMapStore<T>, T>(benchmarkCase),
+						BenchmarkStoreKind.FreeList => MeasureJobStore<UnsafeFreeListStore<T>, T>(benchmarkCase),
+						_ => MeasureJobStore<UnsafeSwapBackListStore<T>, T>(benchmarkCase),
 					};
 				case BenchmarkTier.Native:
 					return benchmarkCase.Store switch
 					{
-						BenchmarkStoreKind.StableIndexList => MeasureJob<NativeStableIndexListStore<T>, T>(benchmarkCase),
+						BenchmarkStoreKind.StableIndexList => MeasureJobStore<NativeStableIndexListStore<T>, T>(benchmarkCase),
 						BenchmarkStoreKind.GenerationalStableIndexList =>
-							MeasureJob<NativeGenerationalStableIndexListStore<T>, T>(benchmarkCase),
-						BenchmarkStoreKind.HashMap => MeasureJob<NativeHashMapStore<T>, T>(benchmarkCase),
-						BenchmarkStoreKind.FreeList => MeasureJob<NativeFreeListStore<T>, T>(benchmarkCase),
-						_ => MeasureJob<NativeSwapBackListStore<T>, T>(benchmarkCase),
+							MeasureJobStore<NativeGenerationalStableIndexListStore<T>, T>(benchmarkCase),
+						BenchmarkStoreKind.HashMap => MeasureJobStore<NativeHashMapStore<T>, T>(benchmarkCase),
+						BenchmarkStoreKind.FreeList => MeasureJobStore<NativeFreeListStore<T>, T>(benchmarkCase),
+						_ => MeasureJobStore<NativeSwapBackListStore<T>, T>(benchmarkCase),
 					};
 				case BenchmarkTier.Managed:
 					return benchmarkCase.Store switch
 					{
-						BenchmarkStoreKind.StableIndexList => MeasureManaged<StableIndexListStore<T>, T>(benchmarkCase),
+						BenchmarkStoreKind.StableIndexList => MeasureManagedStore<StableIndexListStore<T>, T>(benchmarkCase),
 						BenchmarkStoreKind.GenerationalStableIndexList =>
-							MeasureManaged<GenerationalStableIndexListStore<T>, T>(benchmarkCase),
-						BenchmarkStoreKind.HashMap => MeasureManaged<DictionaryStore<T>, T>(benchmarkCase),
-						BenchmarkStoreKind.FreeList => MeasureManaged<ListFreeListStore<T>, T>(benchmarkCase),
-						_ => MeasureManaged<ListSwapBackStore<T>, T>(benchmarkCase),
+							MeasureManagedStore<GenerationalStableIndexListStore<T>, T>(benchmarkCase),
+						BenchmarkStoreKind.HashMap => MeasureManagedStore<DictionaryStore<T>, T>(benchmarkCase),
+						BenchmarkStoreKind.FreeList => MeasureManagedStore<ListFreeListStore<T>, T>(benchmarkCase),
+						_ => MeasureManagedStore<ListSwapBackStore<T>, T>(benchmarkCase),
 					};
 				default:
 					return benchmarkCase.Store switch
 					{
-						BenchmarkStoreKind.SegmentAllocator => MeasureSmallLists<SegmentListsStore<T>, T>(benchmarkCase),
-						BenchmarkStoreKind.ListPerList => MeasureSmallLists<UnsafeListPerListStore<T>, T>(benchmarkCase),
-						BenchmarkStoreKind.MultiHashMap => MeasureSmallLists<MultiHashMapListsStore<T>, T>(benchmarkCase),
-						_ => MeasureSmallLists<FlatArrayListsStore<T>, T>(benchmarkCase),
+						BenchmarkStoreKind.SegmentAllocator => MeasureSmallListsStore<SegmentListsStore<T>, T>(benchmarkCase),
+						BenchmarkStoreKind.ListPerList => MeasureSmallListsStore<UnsafeListPerListStore<T>, T>(benchmarkCase),
+						BenchmarkStoreKind.MultiHashMap => MeasureSmallListsStore<MultiHashMapListsStore<T>, T>(benchmarkCase),
+						_ => MeasureSmallListsStore<FlatArrayListsStore<T>, T>(benchmarkCase),
 					};
 			}
 		}
+
+		private BenchmarkResult MeasureJobStore<TStore, T>(in BenchmarkCase benchmarkCase)
+			where TStore : struct, IBenchmarkStore<T>
+			where T : unmanaged, IBenchmarkValue<T> =>
+			IsMemory(benchmarkCase) ? MeasureMemory<TStore, T>(benchmarkCase) : MeasureJob<TStore, T>(benchmarkCase);
+
+		private BenchmarkResult MeasureManagedStore<TStore, T>(in BenchmarkCase benchmarkCase)
+			where TStore : struct, IBenchmarkStore<T>
+			where T : unmanaged, IBenchmarkValue<T> =>
+			IsMemory(benchmarkCase) ? MeasureMemory<TStore, T>(benchmarkCase) : MeasureManaged<TStore, T>(benchmarkCase);
+
+		private BenchmarkResult MeasureSmallListsStore<TStore, T>(in BenchmarkCase benchmarkCase)
+			where TStore : struct, ISmallListsStore<T>
+			where T : unmanaged, IBenchmarkValue<T> =>
+			(SmallListsOperation)benchmarkCase.Operation == SmallListsOperation.Memory
+				? MeasureSmallListsMemory<TStore, T>(benchmarkCase)
+				: MeasureSmallLists<TStore, T>(benchmarkCase);
+
+		/// <summary>
+		/// Bytes per element of a filled store: what it allocated through the counting allocator (every native block it
+		/// holds) plus the managed arrays it holds (<see cref="ManagedFootprint"/>). Not timed.
+		/// </summary>
+		private unsafe BenchmarkResult MeasureMemory<TStore, T>(in BenchmarkCase benchmarkCase)
+			where TStore : struct, IBenchmarkStore<T>
+			where T : unmanaged, IBenchmarkValue<T>
+		{
+			var size = benchmarkCase.Size;
+			var presized = (BenchmarkOperation)benchmarkCase.Operation == BenchmarkOperation.MemoryPresized;
+			var handleArray = new NativeArray<BenchmarkHandle>(size, Allocator.Persistent,
+				NativeArrayOptions.UninitializedMemory);
+			ref var counting = ref CountingAllocator();
+
+			var nativeBefore = counting.LiveBytes;
+			var blocksBefore = counting.LiveBlocks;
+			var store = new TStore();
+			store.Create(presized ? size : InitialCapacity, counting.Handle);
+			BenchmarkWorkloads.Fill<TStore, T>(ref store, (BenchmarkHandle*)handleArray.GetUnsafePtr(), size);
+			var nativeBytes = counting.LiveBytes - nativeBefore;
+			var nativeBlocks = counting.LiveBlocks - blocksBefore;
+			var managed = ManagedFootprint.Of(store);
+			store.Dispose();
+			handleArray.Dispose();
+
+			CheckReleased(benchmarkCase, counting.LiveBytes - nativeBefore);
+			var bytesPerElement = (double)(nativeBytes + managed.Bytes) / size;
+			return new BenchmarkResult(benchmarkCase, bytesPerElement, bytesPerElement, size, nativeBytes, 0,
+				nativeBlocks + managed.Arrays);
+		}
+
+		/// <summary>Bytes per element of the small-lists layouts after appending every element. Not timed.</summary>
+		private BenchmarkResult MeasureSmallListsMemory<TStore, T>(in BenchmarkCase benchmarkCase)
+			where TStore : struct, ISmallListsStore<T>
+			where T : unmanaged, IBenchmarkValue<T>
+		{
+			var size = benchmarkCase.Size;
+			var listCount = SmallListsWorkloads.ListCountFor(size);
+			ref var counting = ref CountingAllocator();
+
+			var nativeBefore = counting.LiveBytes;
+			var blocksBefore = counting.LiveBlocks;
+			var store = new TStore();
+			store.Create(listCount, size, counting.Handle);
+			SmallListsWorkloads.Append<TStore, T>(ref store, listCount, size, SeedOf(0));
+			var nativeBytes = counting.LiveBytes - nativeBefore;
+			var nativeBlocks = counting.LiveBlocks - blocksBefore;
+			store.Dispose();
+
+			CheckReleased(benchmarkCase, counting.LiveBytes - nativeBefore);
+			var bytesPerElement = (double)nativeBytes / size;
+			return new BenchmarkResult(benchmarkCase, bytesPerElement, bytesPerElement, size, nativeBytes, 0, nativeBlocks);
+		}
+
+		private ref CountingAllocator CountingAllocator()
+		{
+			if (_countingCreated == false)
+			{
+				_counting = new AllocatorHelper<CountingAllocator>(Allocator.Persistent);
+				_counting.Allocator.Initialize();
+				_countingCreated = true;
+			}
+
+			return ref _counting.Allocator;
+		}
+
+		private static void CheckReleased(in BenchmarkCase benchmarkCase, long leakedBytes)
+		{
+			if (leakedBytes != 0)
+				Debug.LogError($"[Collections Benchmarks] {StoreName(benchmarkCase)} kept {leakedBytes} bytes after Dispose.");
+		}
+
+		private static bool IsMemory(in BenchmarkCase benchmarkCase) =>
+			(BenchmarkOperation)benchmarkCase.Operation is BenchmarkOperation.MemoryGrown or BenchmarkOperation.MemoryPresized;
 
 		private BenchmarkResult MeasureJob<TStore, T>(in BenchmarkCase benchmarkCase)
 			where TStore : struct, IBenchmarkStore<T>
@@ -237,7 +343,7 @@ namespace Saesentsessis.Collections.Benchmarks.Runner
 		{
 			var operation = (BenchmarkOperation)benchmarkCase.Operation;
 			var size = benchmarkCase.Size;
-			var lookups = operation == BenchmarkOperation.Lookup ? math.max(size, MinimumLookups) : 1;
+			var lookups = UsesLookups(operation) ? math.max(size, MinimumLookups) : 1;
 			var passes = PassesFor(size);
 			var handles = new NativeArray<BenchmarkHandle>(size, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
 			var lookupHandles = new NativeArray<BenchmarkHandle>(lookups, Allocator.Persistent,
@@ -258,7 +364,7 @@ namespace Saesentsessis.Collections.Benchmarks.Runner
 					Frames = ChurnFrames,
 					Seed = SeedOf(run),
 				};
-				job.Store.Create(InitialCapacity);
+				job.Store.Create(InitialCapacity, Allocator.Persistent);
 
 				if (operation != BenchmarkOperation.Add)
 					RunStep(ref job, BenchmarkOperation.Fill);
@@ -266,6 +372,12 @@ namespace Saesentsessis.Collections.Benchmarks.Runner
 					RunStep(ref job, BenchmarkOperation.PrepareRemoval);
 				if (operation == BenchmarkOperation.Lookup)
 					RunStep(ref job, BenchmarkOperation.PrepareLookups);
+				long expectedLive = 0;
+				if (operation == BenchmarkOperation.Validate)
+				{
+					RunStep(ref job, BenchmarkOperation.PrepareValidation);
+					expectedLive = result[0];
+				}
 
 				job.Operation = operation;
 				var start = BenchmarkTimer.Now();
@@ -273,6 +385,8 @@ namespace Saesentsessis.Collections.Benchmarks.Runner
 				var end = BenchmarkTimer.Now();
 				job.Store.Dispose();
 
+				if (operation == BenchmarkOperation.Validate)
+					CheckValidation(benchmarkCase, result[0], expectedLive);
 				checksum ^= result[0];
 				if (run >= _settings.Warmups)
 					samples[run - _settings.Warmups] = BenchmarkTimer.Nanoseconds(start, end) - _jobOverheadNanoseconds;
@@ -290,7 +404,7 @@ namespace Saesentsessis.Collections.Benchmarks.Runner
 		{
 			var operation = (BenchmarkOperation)benchmarkCase.Operation;
 			var size = benchmarkCase.Size;
-			var lookups = operation == BenchmarkOperation.Lookup ? math.max(size, MinimumLookups) : 1;
+			var lookups = UsesLookups(operation) ? math.max(size, MinimumLookups) : 1;
 			var passes = PassesFor(size);
 			var handleArray = new NativeArray<BenchmarkHandle>(size, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
 			var lookupArray = new NativeArray<BenchmarkHandle>(lookups, Allocator.Persistent,
@@ -305,7 +419,7 @@ namespace Saesentsessis.Collections.Benchmarks.Runner
 			{
 				CollectGarbage();
 				var store = new TStore();
-				store.Create(InitialCapacity);
+				store.Create(InitialCapacity, Allocator.Persistent);
 				var seed = SeedOf(run);
 
 				if (operation != BenchmarkOperation.Add)
@@ -314,6 +428,12 @@ namespace Saesentsessis.Collections.Benchmarks.Runner
 					BenchmarkWorkloads.PrepareRemoval(handles, size, store.HasStableHandles, seed);
 				if (operation == BenchmarkOperation.Lookup)
 					BenchmarkWorkloads.PrepareLookups(handles, lookupHandles, lookups, size, store.HasStableHandles, seed);
+				long expectedLive = 0;
+				if (operation == BenchmarkOperation.Validate)
+				{
+					expectedLive = BenchmarkWorkloads.PrepareValidation<TStore, T>(ref store, handles, lookupHandles, lookups, size,
+						seed);
+				}
 
 				long read = 0;
 				var collectionsBefore = GC.CollectionCount(0);
@@ -335,6 +455,9 @@ namespace Saesentsessis.Collections.Benchmarks.Runner
 					case BenchmarkOperation.Lookup:
 						read = BenchmarkWorkloads.Lookup<TStore, T>(ref store, lookupHandles, lookups);
 						break;
+					case BenchmarkOperation.Validate:
+						read = BenchmarkWorkloads.Validate<TStore, T>(ref store, lookupHandles, lookups);
+						break;
 					case BenchmarkOperation.Iterate:
 						read = BenchmarkWorkloads.Iterate<TStore, T>(ref store, passes);
 						break;
@@ -346,6 +469,9 @@ namespace Saesentsessis.Collections.Benchmarks.Runner
 				var end = BenchmarkTimer.Now();
 				var collectionsDuring = GC.CollectionCount(0) - collectionsBefore;
 				store.Dispose();
+
+				if (operation == BenchmarkOperation.Validate)
+					CheckValidation(benchmarkCase, read, expectedLive);
 
 				checksum ^= read;
 				if (run >= _settings.Warmups)
@@ -383,7 +509,7 @@ namespace Saesentsessis.Collections.Benchmarks.Runner
 					Frames = ChurnFrames,
 					Seed = SeedOf(run),
 				};
-				job.Store.Create(listCount, size);
+				job.Store.Create(listCount, size, Allocator.Persistent);
 
 				if (operation != SmallListsOperation.Append)
 				{
@@ -481,12 +607,25 @@ namespace Saesentsessis.Collections.Benchmarks.Runner
 
 		private static long WorkUnitsOf(BenchmarkOperation operation, int size, int lookups, int passes) => operation switch
 		{
-			BenchmarkOperation.Lookup => lookups,
+			BenchmarkOperation.Lookup or BenchmarkOperation.Validate => lookups,
 			BenchmarkOperation.Iterate => (long)passes * size,
 			BenchmarkOperation.Churn => (long)ChurnFrames * size,
 			BenchmarkOperation.RemoveRangeTenth => BenchmarkWorkloads.TenthOf(size),
 			_ => size,
 		};
+
+		private static bool UsesLookups(BenchmarkOperation operation) =>
+			operation is BenchmarkOperation.Lookup or BenchmarkOperation.Validate;
+
+		/// <summary>Every store must count the same live handles: a wrong count means its validation is wrong.</summary>
+		private static void CheckValidation(in BenchmarkCase benchmarkCase, long counted, long expected)
+		{
+			if (counted != expected)
+			{
+				Debug.LogError($"[Collections Benchmarks] {StoreName(benchmarkCase)} counted {counted} live handles " +
+					$"of {expected}.");
+			}
+		}
 
 		private static bool IsRemoval(BenchmarkOperation operation) => operation == BenchmarkOperation.Remove ||
 			operation == BenchmarkOperation.RemoveRange || operation == BenchmarkOperation.RemoveRangeTenth;
@@ -500,6 +639,13 @@ namespace Saesentsessis.Collections.Benchmarks.Runner
 		{
 			if (_cases.IsCreated)
 				_cases.Dispose();
+
+			if (_countingCreated)
+			{
+				_counting.Allocator.Dispose();
+				_counting.Dispose();
+				_countingCreated = false;
+			}
 		}
 	}
 }

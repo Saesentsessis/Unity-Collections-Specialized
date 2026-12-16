@@ -24,7 +24,7 @@ namespace Saesentsessis.Collections.Benchmarks.Runner
 
 			_writer = new StreamWriter(path, false);
 			WriteEnvironment(label, runner);
-			_writer.WriteLine("tier,container,element_bytes,size,operation,unit,median_ns,min_ns,work_units,checksum,gc_in_timed_runs");
+			_writer.WriteLine("tier,container,element_bytes,size,operation,unit,median_ns,min_ns,work_units,checksum,gc_in_timed_runs,allocations");
 			_writer.Flush();
 		}
 
@@ -87,7 +87,8 @@ namespace Saesentsessis.Collections.Benchmarks.Runner
 				result.MinimumNanoseconds.ToString("0.####", CultureInfo.InvariantCulture),
 				result.WorkUnits.ToString(CultureInfo.InvariantCulture),
 				result.Checksum.ToString(CultureInfo.InvariantCulture),
-				result.GarbageCollections.ToString(CultureInfo.InvariantCulture));
+				result.GarbageCollections.ToString(CultureInfo.InvariantCulture),
+				result.Allocations.ToString(CultureInfo.InvariantCulture));
 			_writer.WriteLine(line);
 			_writer.Flush();
 		}
@@ -107,6 +108,9 @@ namespace Saesentsessis.Collections.Benchmarks.Runner
 			_writer.WriteLine("# timing: Stopwatch.GetTimestamp around each timed run; setup untimed; " +
 				"managed repetitions start with a full GC.Collect (untimed, before setup); job runs minus the measured cost of an empty job");
 			_writer.WriteLine($"# priority: {BenchmarkPriority.Describe()}");
+			_writer.WriteLine("# memory rows (unit bytes per element): median_ns and min_ns hold bytes per element: " +
+				"native bytes requested through a counting allocator plus the managed arrays the store holds; " +
+				"checksum holds the native bytes, allocations the live native blocks plus managed arrays");
 		}
 
 		private static string Quote(string text) => "\"" + text.Replace("\"", "\"\"") + "\"";

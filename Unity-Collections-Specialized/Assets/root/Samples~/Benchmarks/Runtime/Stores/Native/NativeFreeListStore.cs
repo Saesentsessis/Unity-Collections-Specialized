@@ -21,11 +21,11 @@ namespace Saesentsessis.Collections.Benchmarks.Stores.Native
 
 		public bool HasStableHandles => true;
 
-		public void Create(int capacity)
+		public void Create(int capacity, AllocatorManager.AllocatorHandle allocator)
 		{
-			_data = new NativeList<T>(capacity, Allocator.Persistent);
-			_versions = new NativeList<int>(capacity, Allocator.Persistent);
-			_free = new NativeList<int>(capacity, Allocator.Persistent);
+			_data = new NativeList<T>(capacity, allocator);
+			_versions = new NativeList<int>(capacity, allocator);
+			_free = new NativeList<int>(capacity, allocator);
 		}
 
 		public BenchmarkHandle Add(in T value)
@@ -70,6 +70,9 @@ namespace Saesentsessis.Collections.Benchmarks.Stores.Native
 		}
 
 		public T Get(in BenchmarkHandle handle) => _data[handle.Id];
+
+		public bool IsValid(in BenchmarkHandle handle) =>
+			(uint)handle.Id < (uint)_versions.Length && _versions[handle.Id] == handle.Version;
 
 		public unsafe long Sum()
 		{

@@ -17,10 +17,10 @@ namespace Saesentsessis.Collections.Benchmarks.SmallLists
 		[NoAlias]
 		private NativeArray<int> _counts;
 
-		public void Create(int listCount, int elementHint)
+		public void Create(int listCount, int elementHint, AllocatorManager.AllocatorHandle allocator)
 		{
-			_map = new NativeParallelMultiHashMap<int, T>(elementHint, Allocator.Persistent);
-			_counts = new NativeArray<int>(listCount, Allocator.Persistent);
+			_map = new NativeParallelMultiHashMap<int, T>(elementHint, allocator);
+			_counts = CollectionHelper.CreateNativeArray<int>(listCount, allocator);
 		}
 
 		public bool Append(int list, in T value)
@@ -56,7 +56,7 @@ namespace Saesentsessis.Collections.Benchmarks.SmallLists
 				return;
 
 			_map.Dispose();
-			_counts.Dispose();
+			CollectionHelper.Dispose(_counts);
 		}
 	}
 }

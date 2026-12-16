@@ -16,19 +16,20 @@ namespace Saesentsessis.Collections.Benchmarks.SmallLists
 		[NoAlias]
 		private UnsafeList<T>* _lists;
 		private int _listCount;
+		private AllocatorManager.AllocatorHandle _allocator;
 
-		public void Create(int listCount, int elementHint)
+		public void Create(int listCount, int elementHint, AllocatorManager.AllocatorHandle allocator)
 		{
 			_listCount = listCount;
-			var bytes = (long)listCount * UnsafeUtility.SizeOf<UnsafeList<T>>();
-			_lists = (UnsafeList<T>*)UnsafeUtility.Malloc(bytes, UnsafeUtility.AlignOf<UnsafeList<T>>(), Allocator.Persistent);
-			UnsafeUtility.MemClear(_lists, bytes);
+			_allocator = allocator;
+			_lists = AllocatorManager.Allocate<UnsafeList<T>>(allocator, listCount);
+			UnsafeUtility.MemClear(_lists, (long)listCount * UnsafeUtility.SizeOf<UnsafeList<T>>());
 		}
 
 		public bool Append(int list, in T value)
 		{
 			if (_lists[list].IsCreated == false)
-				_lists[list] = new UnsafeList<T>(1, Allocator.Persistent);
+				_lists[list] = new UnsafeList<T>(1, _allocator);
 
 			_lists[list].Add(value);
 			return true;
@@ -63,7 +64,7 @@ namespace Saesentsessis.Collections.Benchmarks.SmallLists
 					_lists[list].Dispose();
 			}
 
-			UnsafeUtility.Free(_lists, Allocator.Persistent);
+			AllocatorManager.Free(_allocator, _lists, _listCount);
 			_lists = null;
 		}
 	}

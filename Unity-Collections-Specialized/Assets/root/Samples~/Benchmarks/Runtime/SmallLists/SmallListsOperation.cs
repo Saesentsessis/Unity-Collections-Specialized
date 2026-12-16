@@ -11,5 +11,7 @@ namespace Saesentsessis.Collections.Benchmarks.SmallLists
 		Churn,
 		/// <summary>Visits every element of every list, several passes for small totals.</summary>
 		Iterate,
+		/// <summary>Not timed: bytes per element after appending every element.</summary>
+		Memory,
 	}
 }

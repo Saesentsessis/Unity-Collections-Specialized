@@ -319,13 +319,12 @@ namespace Saesentsessis.Collections
 		{
 			if ((uint)id >= (uint)m_capacity)
 				return false;
-			
+
+			// Branchless past the ID check: a stale handle's slot sits past the length, and checks that mix live and stale
+			// handles in no particular order would mispredict a branch on it. Reading the version is safe either way:
+			// every ID below the capacity maps to a dense index below the capacity (growth, release and TrimExcess keep it).
 			var denseIndex = IndicesPtr[id];
-			
-			if ((uint)denseIndex >= (uint)m_length)
-				return false;
-			
-			return MetaPtr[denseIndex].Version == version;
+			return ((uint)denseIndex < (uint)m_length) & (MetaPtr[denseIndex].Version == version);
 		}
         
 		[MethodImpl(MethodImplOptions.AggressiveInlining)]

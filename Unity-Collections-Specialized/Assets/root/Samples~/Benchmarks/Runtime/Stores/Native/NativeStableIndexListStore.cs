@@ -14,7 +14,8 @@ namespace Saesentsessis.Collections.Benchmarks.Stores.Native
 
 		public bool HasStableHandles => true;
 
-		public void Create(int capacity) => _list = new NativeStableIndexList<T>(capacity, Allocator.Persistent);
+		public void Create(int capacity, AllocatorManager.AllocatorHandle allocator) =>
+			_list = new NativeStableIndexList<T>(capacity, allocator.ToAllocator);
 
 		public BenchmarkHandle Add(in T value)
 		{
@@ -29,6 +30,8 @@ namespace Saesentsessis.Collections.Benchmarks.Stores.Native
 			_list.RemoveRange(new ReadOnlySpan<StableIndexHandle>(handles, count));
 
 		public T Get(in BenchmarkHandle handle) => _list[handle.Stable];
+
+		public bool IsValid(in BenchmarkHandle handle) => _list.IsValid(handle.Stable);
 
 		public long Sum()
 		{

@@ -21,9 +21,9 @@ namespace Saesentsessis.Collections.Benchmarks.Stores.Unsafe
 
 		public bool HasStableHandles => true;
 
-		public void Create(int capacity)
+		public void Create(int capacity, AllocatorManager.AllocatorHandle allocator)
 		{
-			_map = UnsafeBox.Allocate(new UnsafeHashMap<int, T>(capacity, Allocator.Persistent));
+			_map = UnsafeBox.Allocate(new UnsafeHashMap<int, T>(capacity, allocator));
 			_nextKey = UnsafeBox.Allocate(0);
 		}
 
@@ -48,6 +48,8 @@ namespace Saesentsessis.Collections.Benchmarks.Stores.Unsafe
 			_map->TryGetValue(handle.Id, out var value);
 			return value;
 		}
+
+		public bool IsValid(in BenchmarkHandle handle) => _map->ContainsKey(handle.Id);
 
 		public long Sum()
 		{

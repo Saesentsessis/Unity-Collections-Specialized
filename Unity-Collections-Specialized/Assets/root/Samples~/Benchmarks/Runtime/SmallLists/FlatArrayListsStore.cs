@@ -22,13 +22,14 @@ namespace Saesentsessis.Collections.Benchmarks.SmallLists
 		[NoAlias]
 		private int* _counts;
 		private int _listCount;
+		private AllocatorManager.AllocatorHandle _allocator;
 
-		public void Create(int listCount, int elementHint)
+		public void Create(int listCount, int elementHint, AllocatorManager.AllocatorHandle allocator)
 		{
 			_listCount = listCount;
-			_elements = (T*)UnsafeUtility.Malloc((long)listCount * MaxPerList * UnsafeUtility.SizeOf<T>(),
-				UnsafeUtility.AlignOf<T>(), Allocator.Persistent);
-			_counts = (int*)UnsafeUtility.Malloc((long)listCount * sizeof(int), UnsafeUtility.AlignOf<int>(), Allocator.Persistent);
+			_allocator = allocator;
+			_elements = AllocatorManager.Allocate<T>(allocator, listCount * MaxPerList);
+			_counts = AllocatorManager.Allocate<int>(allocator, listCount);
 			UnsafeUtility.MemClear(_counts, (long)listCount * sizeof(int));
 		}
 
@@ -71,8 +72,8 @@ namespace Saesentsessis.Collections.Benchmarks.SmallLists
 			if (_elements == null)
 				return;
 
-			UnsafeUtility.Free(_elements, Allocator.Persistent);
-			UnsafeUtility.Free(_counts, Allocator.Persistent);
+			AllocatorManager.Free(_allocator, _elements, _listCount * MaxPerList);
+			AllocatorManager.Free(_allocator, _counts, _listCount);
 			_elements = null;
 			_counts = null;
 		}

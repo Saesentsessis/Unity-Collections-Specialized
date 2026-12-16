@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Saesentsessis.Collections.Benchmarks.Values;
+using Unity.Collections;
 
 namespace Saesentsessis.Collections.Benchmarks.Stores.Managed
 {
@@ -11,7 +12,7 @@ namespace Saesentsessis.Collections.Benchmarks.Stores.Managed
 
 		public bool HasStableHandles => true;
 
-		public void Create(int capacity)
+		public void Create(int capacity, AllocatorManager.AllocatorHandle allocator)
 		{
 			_map = new Dictionary<int, T>(capacity);
 			_nextKey = 0;
@@ -38,6 +39,8 @@ namespace Saesentsessis.Collections.Benchmarks.Stores.Managed
 			_map.TryGetValue(handle.Id, out var value);
 			return value;
 		}
+
+		public bool IsValid(in BenchmarkHandle handle) => _map.ContainsKey(handle.Id);
 
 		public long Sum()
 		{

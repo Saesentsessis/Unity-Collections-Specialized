@@ -34,5 +34,13 @@ namespace Saesentsessis.Collections.Benchmarks.Workloads
 		/// frame removes the objects it destroyed.
 		/// </summary>
 		RemoveRangeTenth,
+		/// <summary>Setup for <see cref="Validate"/>: removes a random half, mixes live and stale handles.</summary>
+		PrepareValidation,
+		/// <summary><c>IsValid</c> on a shuffled mix of live and stale handles (about half each).</summary>
+		Validate,
+		/// <summary>Not timed: bytes per element after filling from the small initial capacity (growth slack included).</summary>
+		MemoryGrown,
+		/// <summary>Not timed: bytes per element after filling a store created with room for every element.</summary>
+		MemoryPresized,
 	}
 }

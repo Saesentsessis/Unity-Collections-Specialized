@@ -14,12 +14,15 @@ namespace Saesentsessis.Collections.Benchmarks.Runner
 		/// a row with collections timed the collector too.
 		/// </summary>
 		public readonly int GarbageCollections;
+		/// <summary>Memory rows only: the live native blocks plus managed arrays the store holds (0 for timed rows).</summary>
+		public readonly int Allocations;
 		public readonly BenchmarkCase Case;
 
 		public BenchmarkResult(in BenchmarkCase benchmarkCase, double medianNanoseconds, double minimumNanoseconds,
-			long workUnits, long checksum, int garbageCollections)
+			long workUnits, long checksum, int garbageCollections, int allocations = 0)
 		{
 			GarbageCollections = garbageCollections;
+			Allocations = allocations;
 			Case = benchmarkCase;
 			MedianNanoseconds = medianNanoseconds;
 			MinimumNanoseconds = minimumNanoseconds;

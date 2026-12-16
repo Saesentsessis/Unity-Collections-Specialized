@@ -35,6 +35,48 @@ namespace Saesentsessis.Collections.Benchmarks.Workloads
 			store = local;
 		}
 
+		/// <summary>
+		/// Removes a random half of the <paramref name="count"/> filled elements, then fills <paramref name="lookups"/> with
+		/// handles picked at random from all of them, so about half are stale and the order is shuffled.
+		/// </summary>
+		/// <returns>How many of <paramref name="lookups"/> are live: what <see cref="Validate{TStore,T}"/> must count.</returns>
+		public static long PrepareValidation<TStore, T>(ref TStore store, [NoAlias] BenchmarkHandle* handles,
+			[NoAlias] BenchmarkHandle* lookups, int lookupCount, int count, uint seed)
+			where TStore : struct, IBenchmarkStore<T>
+			where T : unmanaged, IBenchmarkValue<T>
+		{
+			PrepareRemoval(handles, count, true, seed);
+			var stale = count / 2;
+			var local = store;
+			for (var i = 0; i < stale; i++)
+				local.Remove(handles[i]);
+			store = local;
+
+			var random = new Random(seed ^ 0x5BD1E995u);
+			long live = 0;
+			for (var i = 0; i < lookupCount; i++)
+			{
+				var index = random.NextInt(count);
+				lookups[i] = handles[index];
+				if (index >= stale)
+					live++;
+			}
+
+			return live;
+		}
+
+		/// <summary>Counts the live handles in <paramref name="lookups"/> with the store's <c>IsValid</c>.</summary>
+		public static long Validate<TStore, T>(ref TStore store, [NoAlias] BenchmarkHandle* lookups, int lookupCount)
+			where TStore : struct, IBenchmarkStore<T>
+			where T : unmanaged, IBenchmarkValue<T>
+		{
+			var local = store;
+			long live = 0;
+			for (var i = 0; i < lookupCount; i++)
+				live += local.IsValid(lookups[i]) ? 1 : 0;
+			return live;
+		}
+
 		public static void Add<TStore, T>(ref TStore store, int count)
 			where TStore : struct, IBenchmarkStore<T>
 			where T : unmanaged, IBenchmarkValue<T>
