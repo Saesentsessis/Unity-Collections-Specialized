@@ -20,6 +20,7 @@ namespace Saesentsessis.Collections
 	/// Writes through <c>ref</c> accessors (<see cref="ElementAt(int)"/>, the handle indexer) are not tracked;
 	/// call <see cref="BumpGeneration"/> after such writes if observers must notice them.</para>
 	/// </remarks>
+	[NoAlias]
 	[StructLayout(LayoutKind.Sequential)]
 	public unsafe struct UnsafeGenerationalStableIndexList<T>
 		: INativeDisposable
@@ -178,6 +179,30 @@ namespace Saesentsessis.Collections
 
 			BumpGeneration();
 			return true;
+		}
+
+		/// <summary>
+		/// Removes the element of every valid handle using swap-back, in order (see
+		/// <see cref="UnsafeStableIndexList{T}.RemoveRange(StableIndexHandle*, int)"/>). Bumps the generation once if
+		/// anything was removed.
+		/// </summary>
+		/// <param name="handles">The handles; must not point into this list's memory.</param>
+		/// <param name="count">The number of handles.</param>
+		/// <returns>The number of elements removed.</returns>
+		public int RemoveRange([NoAlias] StableIndexHandle* handles, int count)
+		{
+			var removed = m_List.RemoveRange(handles, count);
+			if (removed > 0)
+				BumpGeneration();
+
+			return removed;
+		}
+
+		/// <inheritdoc cref="RemoveRange(StableIndexHandle*, int)"/>
+		public int RemoveRange(ReadOnlySpan<StableIndexHandle> handles)
+		{
+			fixed (StableIndexHandle* pointer = handles)
+				return RemoveRange(pointer, handles.Length);
 		}
 
 		/// <summary>

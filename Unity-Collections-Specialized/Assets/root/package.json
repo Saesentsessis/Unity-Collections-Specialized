@@ -19,5 +19,12 @@
     "dependencies": {
         "com.unity.collections": "2.1.4",
         "com.unity.burst": "1.8.0"
-    }
+    },
+    "samples": [
+        {
+            "displayName": "Benchmarks",
+            "description": "Measures the stable-index lists and the segment allocator against Unity's containers and the usual alternatives (Burst jobs and plain C#), in the Editor or in a release player.",
+            "path": "Samples~/Benchmarks"
+        }
+    ]
 }

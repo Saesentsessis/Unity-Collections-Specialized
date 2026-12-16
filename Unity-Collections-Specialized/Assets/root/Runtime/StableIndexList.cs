@@ -41,8 +41,8 @@ namespace Saesentsessis.Collections
             if (_slots.m_length == _slots.m_capacity)
                 Grow();
 
-            var id = _slots.Allocate(out var version);
-            _data[_slots.m_length - 1] = item;
+            var id = _slots.AllocateWithinCapacity(out var version, out var denseIndex);
+            _data[denseIndex] = item;
 
             return new StableIndexHandle(id, version);
         }
@@ -73,6 +73,22 @@ namespace Saesentsessis.Collections
             // Drop the vacated reference so it can be collected.
             _data[movedFromDense] = default;
             return true;
+        }
+
+        /// <summary>
+        /// Removes the element of every handle using swap-back, in order: the same result as <see cref="Remove"/> for
+        /// each handle, faster for many. When collection checks are enabled, throws before removing anything if a
+        /// handle is invalid, stale or repeated; without checks such handles are skipped.
+        /// </summary>
+        /// <returns>The number of elements removed.</returns>
+        public int RemoveRange(ReadOnlySpan<StableIndexHandle> handles)
+        {
+            fixed (StableIndexHandle* pointer = handles)
+            {
+                _slots.CheckRemovable(pointer, handles.Length);
+                var mover = new MoveManagedData<T>(_data);
+                return _slots.ReleaseRange(pointer, handles.Length, ref mover);
+            }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

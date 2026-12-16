@@ -121,6 +121,30 @@ namespace Saesentsessis.Collections
 		}
 
 		/// <summary>
+		/// Removes the element of every handle using swap-back, in order (see
+		/// <see cref="NativeStableIndexList{T}.RemoveRange(NativeArray{StableIndexHandle})"/>). Bumps the generation once
+		/// if anything was removed. When collection checks are enabled, throws before removing anything if a handle is
+		/// invalid, stale or repeated; without checks such handles are skipped.
+		/// </summary>
+		/// <returns>The number of elements removed.</returns>
+		public unsafe int RemoveRange(NativeArray<StableIndexHandle> handles) =>
+			RemoveRange((StableIndexHandle*)handles.GetUnsafeReadOnlyPtr(), handles.Length);
+
+		/// <inheritdoc cref="RemoveRange(NativeArray{StableIndexHandle})"/>
+		public unsafe int RemoveRange(ReadOnlySpan<StableIndexHandle> handles)
+		{
+			fixed (StableIndexHandle* pointer = handles)
+				return RemoveRange(pointer, handles.Length);
+		}
+
+		private unsafe int RemoveRange(StableIndexHandle* handles, int count)
+		{
+			m_List.CheckWriteAndBumpSecondaryVersion();
+			ListData->m_List.m_slots.CheckRemovable(handles, count);
+			return ListData->RemoveRange(handles, count);
+		}
+
+		/// <summary>
 		/// Updates an element through its handle. Bumps the generation only if the value changes (bitwise comparison).
 		/// Throws for invalid handles when collection checks are enabled.
 		/// </summary>

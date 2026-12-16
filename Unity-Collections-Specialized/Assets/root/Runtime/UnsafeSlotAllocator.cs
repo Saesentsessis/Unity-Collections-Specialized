@@ -24,6 +24,7 @@ namespace Saesentsessis.Collections
 		}
 	}
 	
+	[NoAlias]
 	[StructLayout(LayoutKind.Sequential)]
 	public unsafe struct UnsafeSlotAllocator : INativeDisposable
 	{
@@ -338,8 +339,21 @@ namespace Saesentsessis.Collections
 				SetCapacity(m_capacity == 0 ? 8 : (int)math.min((long)m_capacity * 2, MaxCapacity));
 			}
 
-			ref var meta = ref MetaPtr[m_length++];
+			return AllocateWithinCapacity(out version, out _);
+		}
+
+		/// <summary>
+		/// <see cref="Allocate"/> for a caller that has already made room (<c>m_length &lt; m_capacity</c>): no capacity
+		/// check, and the new element's dense index comes back directly, so callers that also own a data array don't
+		/// read the length back.
+		/// </summary>
+		[MethodImpl(MethodImplOptions.AggressiveInlining)]
+		internal int AllocateWithinCapacity(out int version, out int denseIndex)
+		{
+			denseIndex = m_length;
+			ref var meta = ref MetaPtr[denseIndex];
 			version = ++meta.Version;
+			m_length = denseIndex + 1;
 			return meta.ReverseId;
 		}
 
@@ -351,24 +365,113 @@ namespace Saesentsessis.Collections
 			if ((uint)id >= (uint)m_capacity)
 				return false;
 
-			var denseIndex = IndicesPtr[id];
-			if (denseIndex >= m_length || MetaPtr[denseIndex].Version != version)
+			var meta = MetaPtr;
+			var indices = IndicesPtr;
+			var denseIndex = indices[id];
+			if (denseIndex >= m_length || meta[denseIndex].Version != version)
 				return false;
 
+			// The last live entry moves into the gap; the released ID parks at the old end with its version bumped, so
+			// its stale handles fail and the next Allocate re-mints it. Each entry is read once and written once (the
+			// same result when the released element was the last one).
 			var lastDenseIndex = m_length - 1;
-			var lastId = MetaPtr[lastDenseIndex].ReverseId;
+			var moved = meta[lastDenseIndex];
+			meta[denseIndex] = moved;
+			meta[lastDenseIndex] = new StableIndexMetadata { ReverseId = id, Version = version + 1 };
 
-			MetaPtr[denseIndex].Version++;
+			indices[moved.ReverseId] = denseIndex;
+			indices[id] = lastDenseIndex;
 
-			(MetaPtr[denseIndex], MetaPtr[lastDenseIndex]) = (MetaPtr[lastDenseIndex], MetaPtr[denseIndex]);
-
-			IndicesPtr[lastId] = denseIndex;
-			IndicesPtr[id] = lastDenseIndex;
-
-			m_length--;
+			m_length = lastDenseIndex;
 			removedDense = denseIndex;
 			movedFromDense = lastDenseIndex; // equals removedDense when the last element was released: nothing moved
 			return true;
+		}
+
+		/// <summary>
+		/// Releases the ID of every valid handle in <paramref name="handles"/>, in order, like <see cref="Release"/> for
+		/// each. Invalid and stale handles are skipped, and so is a handle that appears again after its first release.
+		/// For callers that keep no data of their own: a list that mirrors data needs <see cref="Release"/>'s move
+		/// information, which this doesn't report.
+		/// </summary>
+		/// <param name="handles">The handles; must not point into this allocator's memory.</param>
+		/// <param name="count">The number of handles.</param>
+		/// <returns>The number of IDs released.</returns>
+		public int RemoveRange([NoAlias] StableIndexHandle* handles, int count)
+		{
+			var ignore = default(IgnoreReleasedSlots);
+			return ReleaseRange(handles, count, ref ignore);
+		}
+
+		/// <inheritdoc cref="RemoveRange(StableIndexHandle*, int)"/>
+		public int RemoveRange(ReadOnlySpan<StableIndexHandle> handles)
+		{
+			fixed (StableIndexHandle* pointer = handles)
+				return RemoveRange(pointer, handles.Length);
+		}
+
+		/// <summary>
+		/// The batch form of <see cref="Release"/>: the length and the metadata and index pointers stay in locals for the
+		/// whole batch and the length is written back once, so consecutive releases don't wait on each other through
+		/// memory. <paramref name="handler"/> sees every release (a list moves its data there).
+		/// </summary>
+		[MethodImpl(MethodImplOptions.AggressiveInlining)]
+		internal int ReleaseRange<THandler>([NoAlias] StableIndexHandle* handles, int count, ref THandler handler)
+			where THandler : struct, IReleasedSlotHandler
+		{
+			CheckCount(count);
+			var meta = MetaPtr;
+			var indices = IndicesPtr;
+			var capacity = m_capacity;
+			var length = m_length;
+			var released = 0;
+
+			for (var i = 0; i < count; i++)
+			{
+				var id = handles[i].Index;
+				var version = handles[i].Version;
+				if ((uint)id >= (uint)capacity)
+					continue;
+
+				var denseIndex = indices[id];
+				if (denseIndex >= length || meta[denseIndex].Version != version)
+					continue;
+
+				// The same steps as Release.
+				var lastDenseIndex = length - 1;
+				var moved = meta[lastDenseIndex];
+				meta[denseIndex] = moved;
+				meta[lastDenseIndex] = new StableIndexMetadata { ReverseId = id, Version = version + 1 };
+
+				indices[moved.ReverseId] = denseIndex;
+				indices[id] = lastDenseIndex;
+
+				handler.OnReleased(denseIndex, lastDenseIndex);
+				length = lastDenseIndex;
+				released++;
+			}
+
+			m_length = length;
+			return released;
+		}
+
+		/// <summary>
+		/// Under collection checks: throws for the first handle a batch release would skip (invalid, stale, or repeated
+		/// after its first occurrence), as the checked lists' <c>Remove</c> throws for one handle. Run before the batch,
+		/// so the batch itself is the same code with and without checks.
+		/// </summary>
+		[Conditional("ENABLE_UNITY_COLLECTIONS_CHECKS")]
+		internal readonly void CheckRemovable(StableIndexHandle* handles, int count)
+		{
+			CheckCount(count);
+			var seen = new UnsafeHashSet<int>(math.max(count, 1), Unity.Collections.Allocator.Temp);
+			for (var i = 0; i < count; i++)
+			{
+				var handle = handles[i];
+				CollectionUtils.CheckHandleValid(IsValid(handle.Index, handle.Version) && seen.Add(handle.Index), handle);
+			}
+
+			seen.Dispose();
 		}
 
 		/// <summary>
@@ -423,6 +526,13 @@ namespace Saesentsessis.Collections
 		{
 			if (listData == null)
 				throw new InvalidOperationException("UnsafeList has yet to be created or has been destroyed!");
+		}
+
+		[Conditional("ENABLE_UNITY_COLLECTIONS_CHECKS")]
+		private static void CheckCount(int count)
+		{
+			if (count < 0)
+				throw new ArgumentOutOfRangeException(nameof(count), "The handle count must be non-negative.");
 		}
 	}
 }
