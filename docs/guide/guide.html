@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Collections Specialized: User Guide</title>
+<!--
+	Source of the package's PDF guide (Documentation.pdf in the package root). Build it with
+	python commands/build_guide.py: it compiles every C# block against the package, then prints this page with Chrome.
+	Code blocks: class="cs" plus data-kind="types" (type declarations) or data-kind="body" (statements; blocks with the
+	same data-group run in order in one method, data-prelude adds declarations before them). data-kind="none" skips the
+	compile check.
+-->
+<style>
+	@page { size: A4; margin: 20mm 18mm 20mm 18mm; }
+	:root {
+		--ink: #1b1b1a;
+		--ink-2: #4a4945;
+		--muted: #8a8882;
+		--rule: #dcdad5;
+		--code-bg: #f4f3f0;
+		--accent: #2a78d6;
+	}
+	html { font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif; font-size: 10.5pt; color: var(--ink); line-height: 1.45; }
+	body { margin: 0; }
+	h1, h2, h3 { line-height: 1.2; break-after: avoid; }
+	h1 { font-size: 26pt; margin: 0 0 6pt; letter-spacing: -0.01em; }
+	h2 { font-size: 15pt; margin: 22pt 0 6pt; padding-bottom: 3pt; border-bottom: 1px solid var(--rule); }
+	h3 { font-size: 11.5pt; margin: 14pt 0 4pt; }
+	p { margin: 0 0 7pt; }
+	ul, ol { margin: 0 0 7pt; padding-left: 18pt; }
+	li { margin: 0 0 3pt; }
+	a { color: var(--accent); text-decoration: none; }
+	code { font-family: Consolas, "JetBrains Mono", Menlo, monospace; font-size: 9.2pt; background: var(--code-bg); padding: 0 2pt; border-radius: 2pt; }
+	pre { font-family: Consolas, "JetBrains Mono", Menlo, monospace; font-size: 8.8pt; line-height: 1.4; background: var(--code-bg);
+		border-left: 3px solid var(--accent); padding: 7pt 9pt; margin: 4pt 0 9pt; white-space: pre-wrap; break-inside: avoid; }
+	pre code { background: none; padding: 0; font-size: inherit; }
+	table { border-collapse: collapse; width: 100%; margin: 4pt 0 10pt; font-size: 9.4pt; break-inside: auto; }
+	tr { break-inside: avoid; }
+	th, td { text-align: left; vertical-align: top; padding: 3.5pt 6pt; border-bottom: 1px solid var(--rule); }
+	th { color: var(--ink-2); font-weight: 600; border-bottom: 1.5px solid var(--ink-2); }
+	td:first-child { white-space: nowrap; }
+	.note { border: 1px solid var(--rule); border-left: 3px solid #eda100; padding: 6pt 9pt; margin: 6pt 0 10pt; break-inside: avoid; }
+	.note p:last-child { margin: 0; }
+
+	.cover { height: 247mm; display: flex; flex-direction: column; justify-content: space-between; break-after: page; }
+	.cover .sub { font-size: 13pt; color: var(--ink-2); margin: 0 0 18pt; }
+	.cover .meta { color: var(--muted); font-size: 9.5pt; }
+	.cover .lede { font-size: 11.5pt; max-width: 150mm; }
+
+	.toc { break-after: page; }
+	.toc ol { list-style: none; padding: 0; margin: 0; }
+	.toc li { margin: 0; padding: 3pt 0; border-bottom: 1px dotted var(--rule); }
+	.toc ol ol { padding-left: 16pt; }
+	.toc ol ol li { border-bottom: none; padding: 1.5pt 0; color: var(--ink-2); }
+	.toc .n { display: inline-block; min-width: 26pt; color: var(--muted); }
+	h2 .n, h3 .n { color: var(--muted); margin-right: 6pt; font-weight: 600; }
+</style>
+</head>
+<body>
+
+<section class="cover">
+	<div>
+		<h1>Collections Specialized</h1>
+		<p class="sub">User guide · version {{VERSION}}</p>
+		<p class="lede">Native, managed and unsafe collections with <b>stable index handles</b> for Unity's Collections package and
+		Burst. Add and remove elements freely: the data stays dense and contiguous for fast iteration, every handle you hold keeps
+		pointing at its own element, and a stale handle never reads new data.</p>
+	</div>
+	<div class="meta">
+		<p>Package <code>com.saesentsessis.unity-collections-specialized</code> · namespace <code>Saesentsessis.Collections</code></p>
+		<p>Free and open source under the MIT license. Source, issues and the full README:
+		<a href="https://github.com/Saesentsessis/Unity-Collections-Specialized">github.com/Saesentsessis/Unity-Collections-Specialized</a></p>
+		<p>A third-party package, not affiliated with or endorsed by Unity Technologies.</p>
+	</div>
+</section>
+
+<nav class="toc">
+	<h2 style="margin-top:0">Contents</h2>
+	<ol>
+		<li><a href="#overview"><span class="n">1</span>Overview</a></li>
+		<li><a href="#install"><span class="n">2</span>Installation and requirements</a></li>
+		<li><a href="#start"><span class="n">3</span>Getting started: a list of enemies, step by step</a>
+			<ol>
+				<li><span class="n">3.1</span>Reference the assembly</li>
+				<li><span class="n">3.2</span>Create a list</li>
+				<li><span class="n">3.3</span>Add elements and keep their handles</li>
+				<li><span class="n">3.4</span>Read and write through a handle</li>
+				<li><span class="n">3.5</span>Iterate the dense data</li>
+				<li><span class="n">3.6</span>Remove elements</li>
+				<li><span class="n">3.7</span>Dispose</li>
+			</ol>
+		</li>
+		<li><a href="#tiers"><span class="n">4</span>Choosing a tier</a></li>
+		<li><a href="#jobs"><span class="n">5</span>Using the lists in Burst jobs</a></li>
+		<li><a href="#generations"><span class="n">6</span>Detecting changes with generations</a></li>
+		<li><a href="#segments"><span class="n">7</span>Many small arrays in one buffer</a></li>
+		<li><a href="#slots"><span class="n">8</span>Stable handles for your own data</a></li>
+		<li><a href="#rules"><span class="n">9</span>Rules and safety checks</a></li>
+		<li><a href="#reference"><span class="n">10</span>Script reference</a></li>
+		<li><a href="#benchmarks"><span class="n">11</span>Benchmarks sample</a></li>
+		<li><a href="#support"><span class="n">12</span>Support and license</a></li>
+	</ol>
+</nav>
+
+<h2 id="overview"><span class="n">1</span>Overview</h2>
+<p>A plain array gives you fast, contiguous iteration, but removing from the middle either leaves holes or shifts
+elements, and every index you stored elsewhere goes wrong. A hash map keeps keys stable, but its data is scattered and
+iterating it is slow. The lists in this package give you both:</p>
+<ul>
+	<li><b>Stable handles.</b> <code>Add</code> returns a <code>StableIndexHandle</code>: a stable ID plus a version. The
+	handle keeps pointing at its element however many other elements are added or removed.</li>
+	<li><b>Dense storage.</b> Removing an element moves the last element into its place (swap-back), so the data is always
+	one contiguous array with no holes to skip.</li>
+	<li><b>Stale handles fail safely.</b> When an element is removed, its slot's version changes. A handle taken before the
+	removal fails <code>IsValid</code>, even after the slot is reused for a new element.</li>
+	<li><b>O(1)</b> add, remove and lookup, with no hashing.</li>
+</ul>
+<p>Typical uses: entities, projectiles, lights or any objects that come and go while other code holds references to them,
+and data that Burst jobs iterate every frame.</p>
+
+<h2 id="install"><span class="n">2</span>Installation and requirements</h2>
+<p><b>Requirements:</b> Unity 2022.3.20f1 or newer, <code>com.unity.collections</code> 2.1.4 or newer and
+<code>com.unity.burst</code> 1.8.0 or newer. Package Manager installs both dependencies from the Unity Registry
+automatically. The package has no native plugins and no platform-specific code, so it runs wherever Collections and Burst
+run.</p>
+<ol>
+	<li>Open <b>Window &gt; Package Manager</b> and select <b>My Assets</b>.</li>
+	<li>Find <b>Collections Specialized</b> and click <b>Install</b> (or <b>Download</b>, then <b>Import</b>).</li>
+	<li>The package appears under <b>Packages</b> in the Project window. No scene, prefab or setup step is needed.</li>
+</ol>
+<p>The same package is also available from OpenUPM and as a Git URL; the README on GitHub lists those options. Use one
+source per project.</p>
+
+<h2 id="start"><span class="n">3</span>Getting started: a list of enemies, step by step</h2>
+<p>This walkthrough keeps a list of enemies in native memory, holds on to two of them through handles, and removes one.
+Each step's code follows the previous one.</p>
+
+<h3><span class="n">3.1</span>Reference the assembly</h3>
+<p>Every type lives in the <code>Saesentsessis.Collections</code> namespace and assembly.</p>
+<ol>
+	<li>If your scripts are in an assembly definition (<code>.asmdef</code>), add <b>Saesentsessis.Collections</b> to its
+	<b>Assembly Definition References</b> (and <b>Unity.Collections</b>, which you need for <code>Allocator</code>). Scripts
+	without an assembly definition see it automatically.</li>
+	<li>Add the using directives to your script:</li>
+</ol>
+<pre><code class="cs" data-kind="none">using Saesentsessis.Collections;
+using Unity.Collections;</code></pre>
+
+<h3><span class="n">3.2</span>Create a list</h3>
+<p>The element type of a native list must be unmanaged (no class references):</p>
+<pre><code class="cs" data-kind="types">public struct Enemy
+{
+    public float Health;
+}</code></pre>
+<pre><code class="cs" data-kind="body" data-group="tutorial">var enemies = new NativeStableIndexList&lt;Enemy&gt;(Allocator.Persistent);</code></pre>
+
+<h3><span class="n">3.3</span>Add elements and keep their handles</h3>
+<p><code>Add</code> returns the element's handle. Store it wherever you would store a reference: in a component, in
+another struct, in another list.</p>
+<pre><code class="cs" data-kind="body" data-group="tutorial">StableIndexHandle boss = enemies.Add(new Enemy { Health = 500f });
+StableIndexHandle minion = enemies.Add(new Enemy { Health = 20f });</code></pre>
+
+<h3><span class="n">3.4</span>Read and write through a handle</h3>
+<p>The handle indexer returns a reference, so you can change the element in place. It does <b>no</b> checks, which keeps it
+as fast as an array access: call <code>IsValid</code> first wherever the handle might be stale.</p>
+<pre><code class="cs" data-kind="body" data-group="tutorial">if (enemies.IsValid(boss))
+    enemies[boss].Health -= 100f; // 400</code></pre>
+
+<h3><span class="n">3.5</span>Iterate the dense data</h3>
+<p>The elements are one contiguous array, <code>Length</code> long. Iterate it as a span (or a <code>NativeArray</code>
+through <code>AsArray()</code>). Its order is not the order you added the elements in: removals move elements.</p>
+<pre><code class="cs" data-kind="body" data-group="tutorial">foreach (ref var enemy in enemies.AsSpan())
+    enemy.Health += 1f;</code></pre>
+
+<h3><span class="n">3.6</span>Remove elements</h3>
+<p><code>Remove</code> takes O(1): the last element moves into the freed place, and every other handle still points at its
+own element. The removed handle becomes stale and stays stale, even when its slot is reused.</p>
+<pre><code class="cs" data-kind="body" data-group="tutorial">enemies.Remove(minion);
+
+enemies.Add(new Enemy { Health = 30f }); // may reuse the minion's slot
+bool alive = enemies.IsValid(minion);    // false: the version changed</code></pre>
+<p>When you already collect handles in a <code>NativeArray</code>, <code>NativeList</code> or span (the enemies defeated
+this frame, say), pass them all to <code>RemoveRange</code>. It gives the same result as calling <code>Remove</code> for each
+handle in order, but runs faster, and returns how many elements it removed.</p>
+<pre><code class="cs" data-kind="body" data-group="tutorial">// Filled during the frame, wherever an enemy is defeated.
+var defeated = new NativeList&lt;StableIndexHandle&gt;(Allocator.Temp);
+defeated.Add(boss);
+
+int removed = enemies.RemoveRange(defeated.AsArray());
+defeated.Dispose();</code></pre>
+<div class="note"><p><b>A few handles:</b> don't create a container just to call <code>RemoveRange</code>. For a handful
+of handles (as a rule of thumb, fewer than about 16), allocating and filling a <code>NativeArray</code> costs more than
+the batch saves: call <code>Remove</code> for each instead.</p></div>
+
+<h3><span class="n">3.7</span>Dispose</h3>
+<p>Native memory isn't garbage collected. Dispose the list when you no longer need it, for example in
+<code>OnDestroy</code>. While a job still uses it, pass the job's handle instead: <code>enemies.Dispose(jobHandle)</code>.</p>
+<pre><code class="cs" data-kind="body" data-group="tutorial">enemies.Dispose();</code></pre>
+
+<h2 id="tiers"><span class="n">4</span>Choosing a tier</h2>
+<p>Each list comes in three tiers that share the same design and API, plus a generational variant of each
+(<a href="#generations">section 6</a>):</p>
+<table>
+	<tr><th>Type</th><th>Element type</th><th>Use it for</th></tr>
+	<tr><td><code>StableIndexList&lt;T&gt;</code></td><td>any type</td><td>Managed code and class references (strings, objects). Not usable in Burst.</td></tr>
+	<tr><td><code>NativeStableIndexList&lt;T&gt;</code></td><td>unmanaged</td><td>The default for native data: jobs and Burst, with Unity's safety checks (use after dispose, read/write conflicts between jobs) and job-safe disposal.</td></tr>
+	<tr><td><code>UnsafeStableIndexList&lt;T&gt;</code></td><td>unmanaged</td><td>Low-level code and nesting inside other native containers: no safety handle, pointer access (<code>DataPtr</code>), <code>Resize</code> and <code>TrimExcess</code>.</td></tr>
+</table>
+<p>The managed list works like the native one:</p>
+<pre><code class="cs" data-kind="body" data-group="managed">var names = new StableIndexList&lt;string&gt;(Allocator.Persistent);
+var handle = names.Add("Boss");
+
+if (names.IsValid(handle))
+    UnityEngine.Debug.Log(names[handle]); // Boss
+
+names.Remove(handle);
+names.Dispose(); // its bookkeeping lives in native memory</code></pre>
+
+<h2 id="jobs"><span class="n">5</span>Using the lists in Burst jobs</h2>
+<p><code>NativeStableIndexList&lt;T&gt;</code> is a native container, and Burst compiles every operation on it. Because
+the elements are dense, a job that updates every element doesn't need the list at all: pass <code>AsArray()</code>, a
+<code>NativeArray</code> view of the elements, to an <code>IJobFor</code> and spread it over all worker threads with
+<code>ScheduleParallel</code>.</p>
+<pre><code class="cs" data-kind="types">[BurstCompile]
+public struct RegenerateHealthJob : IJobFor
+{
+    public NativeArray&lt;Enemy&gt; Enemies;
+    public float Amount;
+
+    public void Execute(int index)
+    {
+        var enemy = Enemies[index];
+        enemy.Health += Amount;
+        Enemies[index] = enemy;
+    }
+}</code></pre>
+<pre><code class="cs" data-kind="body" data-group="jobs">var enemies = new NativeStableIndexList&lt;Enemy&gt;(Allocator.Persistent);
+enemies.Add(new Enemy { Health = 100f });
+
+var job = new RegenerateHealthJob { Enemies = enemies.AsArray(), Amount = 5f }
+    .ScheduleParallel(enemies.Length, 64, default);
+enemies.Dispose(job); // frees the list once the job has finished</code></pre>
+<p>The view stays valid until the list's next <code>Add</code>, <code>Remove</code> or <code>Clear</code>; take a new one
+after those. A job that adds, removes or looks elements up through handles takes the list itself as a field, like a
+<code>NativeArray</code>, and runs as an <code>IJob</code>. With collection checks on (the Editor default), Unity reports a
+job that writes to a list while another job or the main thread uses it.</p>
+<div class="note"><p><b>Parallel jobs:</b> the lists support one writer at a time. Several jobs may read a list at once
+(mark the field <code>[ReadOnly]</code>), and parallel workers may write elements through the <code>AsArray()</code> view,
+each to its own index, but adding or removing from parallel workers is not supported.</p></div>
+
+<h2 id="generations"><span class="n">6</span>Detecting changes with generations</h2>
+<p>The generational lists (<code>GenerationalStableIndexList&lt;T&gt;</code>,
+<code>NativeGenerationalStableIndexList&lt;T&gt;</code>, <code>UnsafeGenerationalStableIndexList&lt;T&gt;</code>) add a
+<code>uint Generation</code> counter that changes on every change of content. Code that caches something built from the
+list (a GPU buffer, a sorted copy) compares the counter instead of the data.</p>
+<ul>
+	<li>It changes on <code>Add</code>, a successful <code>Remove</code> / <code>TryRemove</code>, once per
+	<code>RemoveRange</code>, on <code>Clear</code>, <code>Resize</code> and setting <code>Length</code>.</li>
+	<li>Writes through <code>Set</code> / <code>SetAt</code> change it only when the new value differs.</li>
+	<li>Growth, <code>SetCapacity</code> and <code>TrimExcess</code> never change it.</li>
+	<li>The native variant gives read-only access and writes through <code>Set</code>, so it sees every change. The unsafe
+	variant keeps <code>ref</code> access for speed; call <code>BumpGeneration()</code> after writing through it.</li>
+</ul>
+<pre><code class="cs" data-kind="body" data-group="generations">var items = new NativeGenerationalStableIndexList&lt;int&gt;(Allocator.Persistent);
+uint seen = items.Generation;
+
+var handle = items.Add(1);
+items.Set(handle, 1); // same value: no change
+
+if (items.Generation != seen)
+{
+    // Rebuild whatever depends on the list, then remember the generation.
+    seen = items.Generation;
+}
+
+items.Dispose();</code></pre>
+
+<h2 id="segments"><span class="n">7</span>Many small arrays in one buffer</h2>
+<p>When you have thousands of short lists that grow and shrink (the users of an object, adjacency lists),
+<code>UnsafeSegmentAllocator&lt;T&gt;</code> keeps them all in one native buffer instead of one allocation each. It rents
+power-of-two blocks (<code>Segment</code>s) and is a buddy allocator: a returned block merges with its free neighbour, so
+free space coalesces back into large blocks, and the buffer doubles when no free block is large enough.</p>
+<ol>
+	<li>Create one allocator and keep it in one place (a field you pass by <code>ref</code>): it has no safety handle, and
+	copies of the struct don't share its bookkeeping after it grows.</li>
+	<li>Keep one <code>Segment</code> and one element count per small list. A segment is an offset, not a pointer, so it
+	stays valid when the buffer moves.</li>
+	<li>Grow a segment with <code>Resize</code> when it is full, write with <code>ElementAt</code>, and <code>Return</code>
+	it when the list empties.</li>
+</ol>
+<pre><code class="cs" data-kind="body" data-group="segments" data-prelude="int userId = 42; int index = 0;">var segments = new UnsafeSegmentAllocator&lt;int&gt;(64, Allocator.Persistent);
+var users = Segment.Null;
+var count = 0;
+
+// Add: grow when full (in place when the block's neighbour is free).
+if (count == users.Length)
+    segments.Resize(ref users, count + 1);
+segments.ElementAt(users, count++) = userId;
+
+// Remove at index: swap back; return the block with the last element.
+segments.ElementAt(users, index) = segments.ElementAt(users, --count);
+if (count == 0)
+{
+    segments.Return(users);
+    users = Segment.Null;
+}
+
+segments.Dispose();</code></pre>
+<p>Blocks hold at least 8 bytes, so the smallest segment of <code>int</code> holds 2 elements. Pointers and spans from
+<code>GetUnsafePtr</code> / <code>AsSpan</code> are valid only until the next <code>Rent</code> or <code>Resize</code>.</p>
+
+<h2 id="slots"><span class="n">8</span>Stable handles for your own data</h2>
+<p>The lists are built on <code>UnsafeSlotAllocator</code> (and its safe wrapper <code>NativeSlotAllocator</code>), which
+only does the handle bookkeeping. Use it directly when your data doesn't fit one list, for example several parallel arrays
+(structure of arrays) that must share handles:</p>
+<ul>
+	<li><code>Allocate</code> returns a new ID and its version; the new element's dense index is the old
+	<code>Length</code>, so append your data at the end.</li>
+	<li><code>Release</code> reports which dense index was freed and which one moved into it: do the same swap-back in every
+	array (the two are equal when the last element was released).</li>
+	<li><code>IndicesPtr[id]</code> is an element's current dense index.</li>
+</ul>
+<pre><code class="cs" data-kind="types">public unsafe struct Particles : System.IDisposable
+{
+    public UnsafeSlotAllocator Slots;
+    public NativeList&lt;float3&gt; Positions; // dense, in the allocator's order
+    public NativeList&lt;float3&gt; Velocities;
+
+    public Particles(int capacity)
+    {
+        Slots = new UnsafeSlotAllocator(capacity, Allocator.Persistent);
+        Positions = new NativeList&lt;float3&gt;(capacity, Allocator.Persistent);
+        Velocities = new NativeList&lt;float3&gt;(capacity, Allocator.Persistent);
+    }
+
+    public StableIndexHandle Add(float3 position, float3 velocity)
+    {
+        var id = Slots.Allocate(out var version);
+        Positions.Add(position);
+        Velocities.Add(velocity);
+        return new StableIndexHandle(id, version);
+    }
+
+    public float3 PositionOf(in StableIndexHandle handle) => Positions[Slots.IndicesPtr[handle.Index]];
+
+    public bool Remove(in StableIndexHandle handle)
+    {
+        if (Slots.Release(handle.Index, handle.Version, out var removed, out _) == false)
+            return false;
+
+        Positions.RemoveAtSwapBack(removed); // the same swap-back as the allocator's
+        Velocities.RemoveAtSwapBack(removed);
+        return true;
+    }
+
+    public void Dispose()
+    {
+        Slots.Dispose();
+        Positions.Dispose();
+        Velocities.Dispose();
+    }
+}</code></pre>
+<p>This example uses pointers, so its assembly needs <b>Allow 'unsafe' Code</b> enabled.</p>
+
+<h2 id="rules"><span class="n">9</span>Rules and safety checks</h2>
+<ul>
+	<li><b>Validate, then access.</b> <code>list[handle]</code> and <code>ElementAt(handle)</code> skip all checks for speed.
+	Call <code>IsValid(handle)</code> wherever a handle may be stale or come from another list. Reading through a stale
+	handle returns another element's data or unused memory.</li>
+	<li><b>Removing an invalid handle.</b> Native and managed <code>Remove</code> and <code>RemoveRange</code> throw on an
+	invalid, stale or repeated handle while <code>ENABLE_UNITY_COLLECTIONS_CHECKS</code> is on (the Editor default); a
+	batch throws before removing anything. Unsafe <code>Remove</code> and <code>RemoveRange</code> skip such handles.
+	<code>TryRemove</code> reports whether an element was removed.</li>
+	<li><b>Dense order changes.</b> Removal moves the last element; never store dense indices across removals. Store
+	handles.</li>
+	<li><b>Capacity.</b> The lists grow by doubling. <code>SetCapacity</code> only grows; <code>TrimExcess</code> shrinks
+	as far as it can without invalidating a live handle.</li>
+	<li><b>Clear</b> empties the list; handles taken before it stay invalid.</li>
+	<li><b>Unsafe types</b> (<code>UnsafeStableIndexList</code>, <code>UnsafeSlotAllocator</code>,
+	<code>UnsafeSegmentAllocator</code>) have no safety handle: keep one instance and pass it by <code>ref</code>, and
+	dispose it yourself exactly once.</li>
+	<li><b>Threads.</b> One writer at a time; reads from several jobs at once are fine.</li>
+	<li><b>Dispose</b> every list, including the managed <code>StableIndexList&lt;T&gt;</code>: its bookkeeping lives in
+	native memory.</li>
+</ul>
+
+<h2 id="reference"><span class="n">10</span>Script reference</h2>
+<p>All types are in the <code>Saesentsessis.Collections</code> namespace. The full API documentation is in the XML
+comments, which your IDE shows.</p>
+
+<h3><span class="n">10.1</span>StableIndexHandle</h3>
+<table>
+	<tr><th>Member</th><th>Description</th></tr>
+	<tr><td><code>Index</code>, <code>Version</code></td><td>The stable ID and the slot version the handle was issued for.</td></tr>
+	<tr><td><code>Null</code></td><td>A handle that never points at anything.</td></tr>
+	<tr><td><code>IsValid</code> (property)</td><td>Whether the handle is not <code>Null</code>. It doesn't check a list: use the list's <code>IsValid(handle)</code>.</td></tr>
+	<tr><td><code>==</code>, <code>Equals</code>, <code>GetHashCode</code></td><td>Handles compare by ID and version, so they work as dictionary keys.</td></tr>
+</table>
+
+<h3><span class="n">10.2</span>Lists: StableIndexList, NativeStableIndexList, UnsafeStableIndexList</h3>
+<table>
+	<tr><th>Member</th><th>Description</th></tr>
+	<tr><td><code>new …(capacity, allocator)</code></td><td>Creates an empty list. The capacity rounds up to a power of two.</td></tr>
+	<tr><td><code>Add(value)</code></td><td>Appends an element and returns its handle. O(1), amortised.</td></tr>
+	<tr><td><code>IsValid(handle)</code></td><td>Whether the handle points at a live element of this list.</td></tr>
+	<tr><td><code>this[handle]</code></td><td>The element of a valid handle; by reference in the native and unsafe lists. No checks.</td></tr>
+	<tr><td><code>this[int]</code></td><td>The element at a dense index, <code>0</code> to <code>Length - 1</code>.</td></tr>
+	<tr><td><code>Remove(handle)</code></td><td>Removes the element; the last element moves into its place. O(1).</td></tr>
+	<tr><td><code>TryRemove(handle)</code></td><td>Like <code>Remove</code>; returns whether an element was removed (managed and unsafe lists).</td></tr>
+	<tr><td><code>RemoveRange(handles)</code></td><td>Removes many elements in one call; returns the number removed. Takes a <code>NativeArray</code>, a <code>ReadOnlySpan</code> or, in the unsafe list, a pointer and a count.</td></tr>
+	<tr><td><code>Length</code>, <code>Capacity</code>, <code>IsEmpty</code></td><td>Element count, allocated slots, and whether the list is empty.</td></tr>
+	<tr><td><code>AsSpan()</code>, <code>AsReadOnlySpan()</code>, <code>AsArray()</code></td><td>The dense elements (native list; the managed list has <code>Data</code>, the unsafe list <code>DataPtr</code>).</td></tr>
+	<tr><td><code>Clear()</code></td><td>Removes every element; all handles become invalid.</td></tr>
+	<tr><td><code>SetCapacity(n)</code>, <code>TrimExcess()</code></td><td>Grow the storage ahead of time, or give unused memory back (managed and unsafe lists).</td></tr>
+	<tr><td><code>Resize(n)</code>, <code>Length</code> setter</td><td>Unsafe list only: set the element count in one step; new elements get fresh handles.</td></tr>
+	<tr><td><code>IsCreated</code>, <code>Dispose()</code>, <code>Dispose(JobHandle)</code></td><td>Whether the list is allocated; free it now or after a job.</td></tr>
+</table>
+
+<h3><span class="n">10.3</span>Generational lists</h3>
+<p><code>GenerationalStableIndexList&lt;T&gt;</code>, <code>NativeGenerationalStableIndexList&lt;T&gt;</code> and
+<code>UnsafeGenerationalStableIndexList&lt;T&gt;</code> have the members of their list, plus:</p>
+<table>
+	<tr><th>Member</th><th>Description</th></tr>
+	<tr><td><code>Generation</code></td><td>A counter that changes on every change of content (<a href="#generations">section 6</a>).</td></tr>
+	<tr><td><code>Set(handle, value)</code>, <code>SetAt(index, value)</code></td><td>Write an element; the generation changes only if the value differs.</td></tr>
+	<tr><td><code>BumpGeneration()</code></td><td>Unsafe variant: mark a change made through <code>ref</code> access.</td></tr>
+</table>
+
+<h3><span class="n">10.4</span>UnsafeSegmentAllocator&lt;T&gt; and Segment</h3>
+<table>
+	<tr><th>Member</th><th>Description</th></tr>
+	<tr><td><code>new UnsafeSegmentAllocator&lt;T&gt;(capacity, allocator)</code></td><td>Creates the shared buffer (rounded up to a power of two).</td></tr>
+	<tr><td><code>Rent(length)</code></td><td>A segment of at least <code>length</code> elements (a power of two); content undefined.</td></tr>
+	<tr><td><code>Resize(ref segment, length)</code></td><td>Grows a segment and keeps its content; in place when possible. Rents when the segment is null. Returns whether the segment changed.</td></tr>
+	<tr><td><code>Return(segment)</code></td><td>Gives a segment back. Returning <code>Segment.Null</code> does nothing.</td></tr>
+	<tr><td><code>ElementAt(segment, i)</code></td><td>A reference to element <code>i</code> of a segment.</td></tr>
+	<tr><td><code>AsSpan(segment)</code>, <code>GetUnsafePtr(segment)</code></td><td>The segment's elements; valid until the next <code>Rent</code> or <code>Resize</code>.</td></tr>
+	<tr><td><code>Capacity</code>, <code>RentedLength</code>, <code>MinOrder</code></td><td>Buffer size, elements in rented segments, smallest segment order.</td></tr>
+	<tr><td><code>Clear()</code>, <code>Dispose()</code></td><td>Return every segment at once; free the buffer.</td></tr>
+	<tr><td><code>Segment.Null</code>, <code>Length</code>, <code>IsNull</code></td><td>The empty segment (the default value), a segment's element count, and the null test.</td></tr>
+</table>
+
+<h3><span class="n">10.5</span>UnsafeSlotAllocator and NativeSlotAllocator</h3>
+<table>
+	<tr><th>Member</th><th>Description</th></tr>
+	<tr><td><code>Allocate(out version)</code></td><td>A new ID and its version. Its dense index is the old <code>Length</code>.</td></tr>
+	<tr><td><code>Release(id, version, out removed, out movedFrom)</code></td><td>Frees an ID; the entry at dense index <code>movedFrom</code> moved to <code>removed</code>. Returns false for a stale or invalid ID.</td></tr>
+	<tr><td><code>IsValid(id, version)</code></td><td>Whether the ID is live with that version.</td></tr>
+	<tr><td><code>IndicesPtr</code>, <code>MetaPtr</code></td><td>Unsafe allocator: dense index per ID, and ID plus version per dense index.</td></tr>
+	<tr><td><code>RemoveRange(handles)</code></td><td>Unsafe allocator: releases many IDs (no move information).</td></tr>
+	<tr><td><code>Length</code>, <code>Capacity</code>, <code>Clear()</code>, <code>Dispose()</code></td><td>As in the lists.</td></tr>
+</table>
+
+<h2 id="benchmarks"><span class="n">11</span>Benchmarks sample</h2>
+<p>The package's <b>Benchmarks</b> sample measures the lists and the segment allocator against Unity's containers and the
+usual alternatives (hash maps, free lists, one list per small array) from 1,000 to 1,000,000 elements, in Burst jobs and
+in plain C#. It also reports memory per element and the number of allocations each container holds.</p>
+<ol>
+	<li>In Package Manager, select the package, open <b>Samples</b> and click <b>Import</b> next to Benchmarks.</li>
+	<li>Run it from <b>Tools &gt; Saesentsessis &gt; Collections Benchmarks</b>: in the Editor, or as a release IL2CPP
+	player built from the same menu (its numbers are the ones to trust: in the Editor, plain C# runs on Mono with collection
+	checks always on).</li>
+	<li>The Editor writes its CSV report to <code>Logs/CollectionsBenchmarks/</code>; the player writes to its persistent
+	data path, or to the path given by <code>-benchmarkOutput</code>.</li>
+</ol>
+
+<h2 id="support"><span class="n">12</span>Support and license</h2>
+<p>Questions, bug reports and feature requests:
+<a href="https://github.com/Saesentsessis/Unity-Collections-Specialized/issues">github.com/Saesentsessis/Unity-Collections-Specialized/issues</a>.
+The changelog (<code>CHANGELOG.md</code> in the package) lists every change and how to migrate between versions.</p>
+<p>The package is free and open source under the MIT license (<code>LICENSE</code> in the package).</p>
+
+</body>
+</html>
