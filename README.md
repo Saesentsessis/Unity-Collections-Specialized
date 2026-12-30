@@ -13,219 +13,106 @@
 
 _A custom-made, third-party package for High-Performance C# (HPC#). Not affiliated with or endorsed by Unity Technologies._
 
-**Unity Collections Specialized** extends the standard `Unity.Collections` library
-with high-performance data structures featuring **stable index handles**. It allows
-you to add and remove elements from dense native arrays without invalidating unrelated
-handles, preventing memory fragmentation while maintaining contiguous memory for fast
-iteration.
+**Unity Collections Specialized** extends `Unity.Collections` with lists that keep their data dense and still let you hold on to
+an element: `Add` returns a **stable handle** that stays correct while other elements come and go.
 
-Every type lives in the `Saesentsessis.Collections` namespace and assembly (`Unity.Collections.Specialized`
-before 0.4.0: see [Migrating from 0.3.x](#migrating-from-03x)).
+A plain array is fast to iterate, but removing from its middle leaves a hole or moves elements, and every index you stored
+elsewhere goes wrong. A hash map keeps its keys, but its data is scattered. These lists give you both, for entities, projectiles,
+lights or anything else that comes and goes while other code refers to it.
 
-## Core Design & Architecture
+## Features
 
-### Generation-Safe Stable Handles
+- **Stable handles:** a handle is an ID and a version. It finds its element wherever that has moved.
+- **Dense data:** removing an element moves the last one into its place, so there are never holes to skip.
+- **Stale handles are recognized:** `IsValid` returns false once an element is removed, even when its slot is in use again.
+- **Add, remove and look up in O(1)**, without hashing. `RemoveRange` removes many elements in one call.
+- **For managed code, jobs and Burst:** a managed, a native and an unsafe variant with the same design.
+- **Change detection:** the generational lists count every change of their content.
+- **More building blocks:** many small arrays in one buffer, handles for your own data layout, and recording changes from any thread.
 
-Instead of standard integer indices, `Add` operations return a `StableIndexHandle`
-consisting of a stable ID and a generation version. When an element is removed and its
-slot is later reused, the version increments. This guarantees that old, stale handles
-cannot accidentally alias newly inserted data.
+## Quick start
 
-### Swap-Back Compaction
-
-To maintain contiguous memory for cache-friendly linear iteration, removals utilize
-swap-back compaction. When an element is removed, the last element in the collection
-is moved into the vacated slot. While the internal dense index order changes, your
-external `StableIndexHandle` references remain perfectly intact and accurate.
-
-## Zero-Overhead Access Philosophy
-
-**Architectural Note:** callers are strictly responsible for validating handles prior
-to data access using `IsValid(handle)` method.
-
-By deliberately omitting mandatory bounds and version-checking during the actual
-`list[handle]` retrieval, the API guarantees **zero-overhead access** in performance
-critical sections, where the caller can already guarantee the handle validity.
-
-Native and managed `Remove` throw on invalid handles when
-`ENABLE_UNITY_COLLECTIONS_CHECKS` is enabled. Unsafe `Remove` validates through the
-slot allocator and ignores invalid or stale handles; `TryRemove` reports whether an
-element was removed.
-
-### Length and Resize growth
-
-On `UnsafeStableIndexList<T>`, growing via `Length` or `Resize` hands out slots from
-the internal `UnsafeSlotAllocator` (same rules as `Add`; IDs need not equal dense indices). Shrinking
-truncates the dense length; handles into truncated slots fail `IsValid` via bounds.
-Prefer `Add` / `Remove` for normal handle-oriented lifecycle; use `Length` /
-`Resize` when you need bulk dense sizing with handle-consistent slots.
-
-`SetCapacity` only grows. `TrimExcess` shrinks to the smallest ID space that still
-covers every live handle, so trimming never invalidates live handles.
-
-### Batch removal
-
-`RemoveRange` removes many handles in one call, with the same result as calling `Remove`
-for each handle in order. It keeps the list's bookkeeping in registers for the whole
-batch and writes the length back once, so it beats a loop of `Remove`. It returns how
-many elements it removed.
-
+<!-- cs: body group=start -->
 ```csharp
-// NativeArray<StableIndexHandle> or ReadOnlySpan<StableIndexHandle>; unsafe lists also take a pointer and a count.
-var removed = list.RemoveRange(handlesToRemove);
-```
-
-Unsafe `RemoveRange` skips invalid, stale and repeated handles. Native and managed
-`RemoveRange` throw before removing anything when a handle is invalid, stale or repeated
-and `ENABLE_UNITY_COLLECTIONS_CHECKS` is enabled, like `Remove`. The generational lists
-bump their generation once per batch.
-
-## Key types
-
-| Type                                   | Description                                                                          |
-|----------------------------------------|--------------------------------------------------------------------------------------|
-| `StableIndexList<T>`                   | Managed list (any `T`) with stable handles and swap-back removal                     |
-| `GenerationalStableIndexList<T>`       | `StableIndexList<T>` plus a `Generation` counter that changes on every content change |
-| `NativeStableIndexList<T>`             | Native container with safety handles and job-safe disposal                           |
-| `NativeGenerationalStableIndexList<T>` | `NativeStableIndexList<T>` plus a `Generation` counter; read-only element access      |
-| `UnsafeStableIndexList<T>`             | Unmanaged pointer-based list for Burst and low-level code                            |
-| `UnsafeGenerationalStableIndexList<T>` | `UnsafeStableIndexList<T>` plus a `Generation` counter; keeps untracked `ref` access  |
-| `UnsafeSegmentAllocator<T>`            | One buffer renting power-of-two blocks (`Segment`) to many small growing arrays (buddy allocator) |
-| `UnsafeSlotAllocator` / `NativeSlotAllocator` | The handle / ID bookkeeping every list is built on, usable on its own         |
-| `StableIndexHandle`                    | Generation-safe handle; stale after the referenced element is removed                |
-
-Managed and native/unsafe variants expose `Length` (element count) and `Capacity`
-(allocated slots). Prefer `Length` for sizing checks.
-
-### Generations
-
-The generational lists expose `uint Generation` (unchecked wrap) so observers can cheaply detect
-changes. It bumps on `Add`, a successful `Remove` / `TryRemove`, `Clear` (bumps instead of resetting,
-so a cached value never matches again by accident), `Resize` / `Length` set, and on value writes
-(`Set`, `SetAt`, setters) only when the new value differs. Growth, `SetCapacity` and `TrimExcess`
-never bump.
-
-`UnsafeGenerationalStableIndexList<T>` keeps `ref` accessors for zero-overhead writes; those writes
-are not tracked, so call `BumpGeneration()` after them if observers must notice. The Native variant
-only offers read-only access and writes through `Set` / `SetAt`, so its generation sees every change.
-
-### Many small arrays in one buffer
-
-`UnsafeSegmentAllocator<T>` rents power-of-two blocks of one native buffer, so many short lists that grow
-and shrink (an object's users, adjacency lists) cost no allocation each. It is a buddy allocator: a
-returned block merges with its free buddy, so freed space coalesces back into large blocks, and the
-buffer doubles when no free block is large enough. A `Segment` is an offset and an order, so it stays
-valid when the buffer moves; pointers and spans from `GetUnsafePtr` / `AsSpan` last until the next
-`Rent` or `Resize`.
-
-```csharp
-var segments = new UnsafeSegmentAllocator<int>(64, Allocator.Persistent);
-
-var users = Segment.Null;
-var count = 0;
-
-// Add: grow when full (in place when the block's upper buddy is free).
-if (count == users.Length)
-    segments.Resize(ref users, count + 1);
-segments.ElementAt(users, count++) = userId;
-
-// Remove at index: swap back; return the block with the last element.
-segments.ElementAt(users, index) = segments.ElementAt(users, --count);
-if (count == 0)
-{
-    segments.Return(users);
-    users = Segment.Null;
-}
-
-segments.Dispose();
-```
-
-Blocks hold at least 8 bytes (their free-list links), so `MinOrder` is 1 for 4-byte elements: the
-smallest segment of `int` holds 2.
-
-## Migrating from 0.3.x
-
-| Change | Action |
-|--------|--------|
-| Namespace `Unity.Collections.Specialized` is now `Saesentsessis.Collections` | Replace `using Unity.Collections.Specialized;` with `using Saesentsessis.Collections;` |
-| Assembly `Unity.Collections.Specialized` is now `Saesentsessis.Collections` | Update assembly definitions that reference it by name; references by GUID keep working |
-
-## Migrating from 0.1.x
-
-| Change | Action |
-|--------|--------|
-| `StableIndexList<T>.Count` | Rename usages to `.Length` |
-| Optional managed parity | `IsCreated`, `IsEmpty`, dense `this[int]`, `Clear()`, `SetCapacity`, `TrimExcess` are available |
-
-## Usage Examples
-
-### Safe Native Usage
-
-Ideal for integration into the Unity Job System with standard safety checks.
-
-```csharp
+using Saesentsessis.Collections;
+using Unity.Collections;
+using Unity.Mathematics;
 using UnityEngine;
-using Unity.Collections;
-using Saesentsessis.Collections;
 
-// Allocate the safe native container.
-var list = new NativeStableIndexList<int>(Allocator.Temp);
+var positions = new NativeStableIndexList<float3>(Allocator.Persistent);
 
-// Add an element and store its stable handle.
-var handle = list.Add(42);
+// Add returns a handle. Store it wherever you need the element later.
+StableIndexHandle player = positions.Add(new float3(0f, 1f, 0f));
+StableIndexHandle enemy = positions.Add(new float3(5f, 1f, 0f));
 
-// Validate and access.
-if (list.IsValid(handle))
-    Debug.Log(list[handle]); // 42
+// Check a handle that may be stale, then read or write through it.
+if (positions.IsValid(player))
+    positions[player] += new float3(0f, 0f, 1f);
 
-Debug.Log(list.Length); // 1
-
-// Don't forget to release unmanaged memory.
-list.Dispose();
+// The last element moves into the free place. Other handles still find their own element.
+positions.Remove(enemy);
+Debug.Log(positions.IsValid(enemy)); // False
+Debug.Log(positions.Length);         // 1
 ```
 
-### Managed Usage
+The data is one contiguous array, so a job can go through it on all worker threads:
 
-If you need the stable-index paradigm outside of native memory applications.
-
+<!-- cs: types -->
 ```csharp
-using Unity.Collections;
-using Saesentsessis.Collections;
+using Unity.Burst;
+using Unity.Jobs;
 
-var list = new StableIndexList<string>(Allocator.Temp);
-var handle = list.Add("42");
-
-list.Remove(handle);
-
-// Will safely evaluate to false because the handle is now stale
-if (list.IsValid(handle))
+[BurstCompile]
+public struct FallJob : IJobFor
 {
-    // ...
+    public NativeArray<float3> Positions;
+    public float Distance;
+
+    public void Execute(int index) => Positions[index] -= new float3(0f, Distance, 0f);
 }
-
-list.Clear(); // resets Length; handles taken before Clear stay invalid
-Debug.Log(list.Length); // 0
-
-// Don't forget to release unmanaged memory.
-list.Dispose();
 ```
+
+<!-- cs: body group=start -->
+```csharp
+var falling = new FallJob { Positions = positions.AsArray(), Distance = 0.1f }
+    .ScheduleParallel(positions.Length, 64, default);
+
+// Native memory has to be freed. This does it once the job has finished.
+positions.Dispose(falling);
+```
+
+The [walkthrough](https://github.com/Saesentsessis/Unity-Collections-Specialized/blob/main/Unity-Collections-Specialized/Assets/root/Documentation~/StableIndexLists.md#getting-started) explains every step.
+
+## Which type do I need?
+
+| You want to | Use | Read |
+|---|---|---|
+| keep native data for jobs and Burst, with Unity's safety checks | `NativeStableIndexList<T>` | [Stable-index lists](https://github.com/Saesentsessis/Unity-Collections-Specialized/blob/main/Unity-Collections-Specialized/Assets/root/Documentation~/StableIndexLists.md) |
+| keep managed objects or strings | `StableIndexList<T>` | [Choosing a variant](https://github.com/Saesentsessis/Unity-Collections-Specialized/blob/main/Unity-Collections-Specialized/Assets/root/Documentation~/StableIndexLists.md#choosing-a-variant) |
+| nest a list in another native container, or work with pointers | `UnsafeStableIndexList<T>` | [Choosing a variant](https://github.com/Saesentsessis/Unity-Collections-Specialized/blob/main/Unity-Collections-Specialized/Assets/root/Documentation~/StableIndexLists.md#choosing-a-variant) |
+| notice cheaply that a list has changed | `GenerationalStableIndexList<T>`, `NativeGenerationalStableIndexList<T>`, `UnsafeGenerationalStableIndexList<T>` | [Detecting changes](https://github.com/Saesentsessis/Unity-Collections-Specialized/blob/main/Unity-Collections-Specialized/Assets/root/Documentation~/StableIndexLists.md#detecting-changes-with-generations) |
+| keep thousands of short arrays that grow and shrink | `UnsafeSegmentAllocator<T>` | [Many small arrays in one buffer](https://github.com/Saesentsessis/Unity-Collections-Specialized/blob/main/Unity-Collections-Specialized/Assets/root/Documentation~/SegmentAllocator.md) |
+| have stable handles for a data layout of your own, such as parallel arrays | `NativeSlotAllocator`, `UnsafeSlotAllocator` | [Stable handles for your own data](https://github.com/Saesentsessis/Unity-Collections-Specialized/blob/main/Unity-Collections-Specialized/Assets/root/Documentation~/SlotAllocator.md) |
+| add, change and remove elements from several threads at once | `CommandQueue<T>`, `CommandLanes<TLane>`, `ConcurrentHandleTable`, `IdCache`, `WriterGates`, `ChangeConflicts` | [Recording changes from any thread](https://github.com/Saesentsessis/Unity-Collections-Specialized/blob/main/Unity-Collections-Specialized/Assets/root/Documentation~/RecordingChanges.md) |
+
+Every type is in the `Saesentsessis.Collections` namespace and assembly.
+
+## Important rules
+
+- **Check, then access.** `list[handle]` checks nothing, which makes it as fast as an array access. Call `IsValid(handle)` first
+  wherever a handle may be stale.
+- **Store handles, not indices.** Removing an element changes the order of the dense data.
+- **One writer at a time.** Several jobs may read a list at once, but only one may add or remove. To do that from several
+  threads, [record the changes](https://github.com/Saesentsessis/Unity-Collections-Specialized/blob/main/Unity-Collections-Specialized/Assets/root/Documentation~/RecordingChanges.md) and apply them at one point.
+- **Dispose every list,** also the managed `StableIndexList<T>`: its bookkeeping lies in native memory.
+
+[Rules and safety checks](https://github.com/Saesentsessis/Unity-Collections-Specialized/blob/main/Unity-Collections-Specialized/Assets/root/Documentation~/StableIndexLists.md#rules-and-safety-checks) has the details, for example what happens with invalid
+handles in the Editor and in a player.
 
 ## Benchmarks
 
-The package's **Benchmarks** sample (Package Manager > Unity Collections Specialized >
-Samples) measures these collections against the usual alternatives: `NativeHashMap` /
-`UnsafeHashMap` / `Dictionary` with increasing keys, a list with a free list and
-generations, and a swap-back list without stable handles; `UnsafeSegmentAllocator<T>`
-against one `UnsafeList` per list, `NativeParallelMultiHashMap` and a flat array. Sizes run
-from 1,000 to 1,000,000 elements of 4 and 64 bytes, in Burst jobs and in plain C#. Besides
-timings, it reports memory per element and the number of allocations each container holds.
-
-After importing it, run it from **Tools > Saesentsessis > Collections Benchmarks**: in the
-Editor with Burst safety checks on or off, or as a release IL2CPP player built from the same
-menu (C++ Master, faster-runtime code generation). The Editor writes its CSV report to
-`Logs/CollectionsBenchmarks/`; the player writes to its persistent data path, or to the
-path given by `-benchmarkOutput`. Prefer the player's numbers: in the Editor, plain C#
-runs on Mono and always with collection checks, whatever the Burst safety setting.
+The package has a **Benchmarks** sample that measures these collections against hash maps, free lists and other usual ways, from
+1,000 to 1,000,000 elements, in the Editor or in a player. [How to run it](https://github.com/Saesentsessis/Unity-Collections-Specialized/blob/main/Unity-Collections-Specialized/Assets/root/Documentation~/Benchmarks.md).
 
 ## Requirements
 
@@ -248,7 +135,7 @@ Or manually add the scoped registry to your `Packages/manifest.json`:
 ```json
 {
   "dependencies": {
-    "com.saesentsessis.unity-collections-specialized": "0.4.1"
+    "com.saesentsessis.unity-collections-specialized": "0.5.0"
   },
   "scopedRegistries": [
     {
@@ -265,7 +152,7 @@ Or manually add the scoped registry to your `Packages/manifest.json`:
 ### Method 2: Unity package installer
 
 1. Download the latest `.unitypackage` from [GitHub Releases page](https://github.com/Saesentsessis/Unity-Collections-Specialized/releases).
-   - _Direct Link:_ [Unity-Collections-Specialized-Installer.unitypackage](https://github.com/Saesentsessis/Unity-Collections-Specialized/releases/download/0.4.1/Unity-Collections-Specialized-Installer.unitypackage)
+   - _Direct Link:_ [Unity-Collections-Specialized-Installer.unitypackage](https://github.com/Saesentsessis/Unity-Collections-Specialized/releases/download/0.5.0/Unity-Collections-Specialized-Installer.unitypackage)
 2. Import the downloaded package into your Unity project.
 3. The installer will automatically configure OpenUPM in your `manifest.json` file and install the package dependencies.
 
@@ -282,9 +169,15 @@ https://github.com/Saesentsessis/Unity-Collections-Specialized.git?path=Unity-Co
 You can specify exact release version of this package like this:
 
 ```txt
-https://github.com/Saesentsessis/Unity-Collections-Specialized.git?path=Unity-Collections-Specialized/Assets/root#0.4.1
+https://github.com/Saesentsessis/Unity-Collections-Specialized.git?path=Unity-Collections-Specialized/Assets/root#0.5.0
 ```
+
+## Documentation
+
+- [Manual](https://github.com/Saesentsessis/Unity-Collections-Specialized/blob/main/Unity-Collections-Specialized/Assets/root/Documentation~/index.md): every type with examples, rules and a reference
+- `Documentation.pdf` in the package: the same manual for reading offline
+- [Changelog](https://github.com/Saesentsessis/Unity-Collections-Specialized/blob/main/Unity-Collections-Specialized/Assets/root/CHANGELOG.md): every change, and how to migrate from older versions
 
 ## License
 
-Licensed under [MIT License](./LICENSE).
+Licensed under [MIT License](https://github.com/Saesentsessis/Unity-Collections-Specialized/blob/main/LICENSE).

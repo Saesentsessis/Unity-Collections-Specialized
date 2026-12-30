@@ -58,8 +58,9 @@ EditMode tests in `[Tests/](Tests/)` cover manifest merging and version comparis
 
 - `ManifestInstallerTests` — scoped registry and dependency injection
 - `VersionComparisonTests` — prevents downgrades when a project already has a newer package version
+- `PackageExporterTests` — the exported package contains the installer without its tests
 
-Run them via **Test Runner** in the Installer Unity project.
+Run them via **Test Runner** in the Installer Unity project. They aren't in the exported package: they don't compile in a project without the Unity Test Framework, and the installer doesn't run in a project with compile errors.
 
 ## Related documentation
 
