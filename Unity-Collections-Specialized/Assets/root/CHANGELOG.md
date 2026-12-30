@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - Unreleased
+
+### Added
+
+- Building blocks for recording changes from any thread and applying them later, at one point (see "Recording changes from any thread" in the readme):
+  - `CommandQueue<T>`: a growing queue between one writing and one reading thread, without locks. Items never move. `Write`, or `BeginWrite` / `EndWrite` for many at once; `Snapshot`, `TryRead` (also at most n items) and `Recycle` on the reading side. Memory is used again, and freed after 600 idle `Recycle` calls. No allocation before the first item.
+  - `CommandLanes<TLane>` and `CommandLaneIndex`: a set of queues per thread, made when the thread first uses it.
+  - `ConcurrentHandleTable`: issues `StableIndexHandle`s and answers whether they are alive, from any thread, without locks. IDs are given back separately, once nothing uses their place any more. 256 bytes, and 8 per ID.
+  - `IdCache`: 31 IDs that a thread takes from the table at once, so that threads don't get in each other's way.
+  - `WriterGates`: lets writers on other threads record safely while the owner may free its memory; also hands out lanes for single writers.
+  - `ChangeConflicts`: counts items that two threads changed at the same time, in the Editor and development builds.
+
 ## [0.4.1] - 2026-12-16
 
 ### Added
@@ -134,6 +146,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `StableIndexHandle` for generation-safe references into collections.
 - Dependencies on `com.unity.collections` 2.0.0 and `com.unity.burst` 1.8.0.
 
+[0.5.0]: https://github.com/Saesentsessis/Unity-Collections-Specialized/compare/0.4.1...0.5.0
 [0.4.1]: https://github.com/Saesentsessis/Unity-Collections-Specialized/compare/0.4.0...0.4.1
 [0.4.0]: https://github.com/Saesentsessis/Unity-Collections-Specialized/compare/0.3.1...0.4.0
 [0.3.1]: https://github.com/Saesentsessis/Unity-Collections-Specialized/compare/0.3.0...0.3.1
