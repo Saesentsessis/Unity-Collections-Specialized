@@ -33,6 +33,7 @@
 	code { font-family: Consolas, "JetBrains Mono", Menlo, monospace; font-size: 9.2pt; background: var(--code-bg); padding: 0 2pt; border-radius: 2pt; }
 	pre { font-family: Consolas, "JetBrains Mono", Menlo, monospace; font-size: 8.8pt; line-height: 1.4; background: var(--code-bg);
 		border-left: 3px solid var(--accent); padding: 7pt 9pt; margin: 4pt 0 9pt; white-space: pre-wrap; break-inside: avoid; }
+	pre.long { break-inside: auto; orphans: 6; widows: 6; }
 	pre code { background: none; padding: 0; font-size: inherit; }
 	table { border-collapse: collapse; width: 100%; margin: 4pt 0 10pt; font-size: 9.4pt; break-inside: auto; }
 	tr { break-inside: avoid; }
@@ -95,10 +96,19 @@
 		<li><a href="#generations"><span class="n">6</span>Detecting changes with generations</a></li>
 		<li><a href="#segments"><span class="n">7</span>Many small arrays in one buffer</a></li>
 		<li><a href="#slots"><span class="n">8</span>Stable handles for your own data</a></li>
-		<li><a href="#rules"><span class="n">9</span>Rules and safety checks</a></li>
-		<li><a href="#reference"><span class="n">10</span>Script reference</a></li>
-		<li><a href="#benchmarks"><span class="n">11</span>Benchmarks sample</a></li>
-		<li><a href="#support"><span class="n">12</span>Support and license</a></li>
+		<li><a href="#recording"><span class="n">9</span>Recording changes from any thread</a>
+			<ol>
+				<li><span class="n">9.1</span>Decide what a thread records</li>
+				<li><span class="n">9.2</span>Create and dispose the store</li>
+				<li><span class="n">9.3</span>Record from jobs and threads</li>
+				<li><span class="n">9.4</span>Apply the changes</li>
+				<li><span class="n">9.5</span>Rules</li>
+			</ol>
+		</li>
+		<li><a href="#rules"><span class="n">10</span>Rules and safety checks</a></li>
+		<li><a href="#reference"><span class="n">11</span>Script reference</a></li>
+		<li><a href="#benchmarks"><span class="n">12</span>Benchmarks sample</a></li>
+		<li><a href="#support"><span class="n">13</span>Support and license</a></li>
 	</ol>
 </nav>
 
@@ -246,7 +256,8 @@ after those. A job that adds, removes or looks elements up through handles takes
 job that writes to a list while another job or the main thread uses it.</p>
 <div class="note"><p><b>Parallel jobs:</b> the lists support one writer at a time. Several jobs may read a list at once
 (mark the field <code>[ReadOnly]</code>), and parallel workers may write elements through the <code>AsArray()</code> view,
-each to its own index, but adding or removing from parallel workers is not supported.</p></div>
+each to its own index, but adding or removing from parallel workers is not supported. To do that, record the changes and
+apply them later: <a href="#recording">section 9</a>.</p></div>
 
 <h2 id="generations"><span class="n">6</span>Detecting changes with generations</h2>
 <p>The generational lists (<code>GenerationalStableIndexList&lt;T&gt;</code>,
@@ -362,7 +373,313 @@ only does the handle bookkeeping. Use it directly when your data doesn't fit one
 }</code></pre>
 <p>This example uses pointers, so its assembly needs <b>Allow 'unsafe' Code</b> enabled.</p>
 
-<h2 id="rules"><span class="n">9</span>Rules and safety checks</h2>
+<h2 id="recording"><span class="n">9</span>Recording changes from any thread</h2>
+<p>The lists take one writer at a time. When parallel jobs or your own threads add, change and remove elements, let each of
+them <b>record</b> its changes, and <b>apply</b> all of them later on one thread, at a moment you choose. Recording takes no
+lock that other threads share, and a new element's handle is known at once, before the element exists.</p>
+<table>
+	<tr><th>Type</th><th>What it does</th></tr>
+	<tr><td><code>CommandQueue&lt;T&gt;</code></td><td>A growing queue between one writing and one reading thread, without locks.</td></tr>
+	<tr><td><code>CommandLanes&lt;TLane&gt;</code></td><td>One lane, a struct of queues, per thread; made when the thread first uses it.</td></tr>
+	<tr><td><code>CommandLaneIndex</code></td><td>Which lane belongs to whom.</td></tr>
+	<tr><td><code>ConcurrentHandleTable</code></td><td>Issues handles and knows which are alive, from any thread.</td></tr>
+	<tr><td><code>IdCache</code></td><td>Takes 32 IDs at once for a thread, so threads don't compete for each one.</td></tr>
+	<tr><td><code>WriterGates</code></td><td>Keeps two threads out of one lane, and late threads away from freed memory.</td></tr>
+	<tr><td><code>ChangeConflicts</code></td><td>Counts changes of one element from two lanes, to warn about them (Editor and development builds).</td></tr>
+</table>
+<p>These are low-level building blocks: pointers and atomics, without safety handles. This chapter builds a small store of
+enemies from them. Its code follows on from <a href="#start">section 3</a>'s <code>Enemy</code> and needs <b>Allow 'unsafe'
+Code</b> and <code>using Unity.Collections.LowLevel.Unsafe;</code>.</p>
+
+<h3><span class="n">9.1</span>Decide what a thread records</h3>
+<p>Give every kind of change a queue. Together with an <code>IdCache</code> they make up a lane:</p>
+<pre class="long"><code class="cs" data-kind="types">public struct EnemyAdd
+{
+    public StableIndexHandle Handle;
+    public Enemy Value;
+}
+
+public struct EnemyHealth
+{
+    public StableIndexHandle Handle;
+    public float Health;
+}
+
+public struct EnemyLane : IDisposable
+{
+    public CommandQueue&lt;EnemyAdd&gt; Adds;
+    public CommandQueue&lt;EnemyHealth&gt; Healths;
+    public CommandQueue&lt;StableIndexHandle&gt; Removes;
+    public IdCache Ids;
+
+    public void Dispose()
+    {
+        Adds.Dispose();
+        Healths.Dispose();
+        Removes.Dispose();
+    }
+}</code></pre>
+<p>The recorder holds the lanes and the handles. Its methods run on any thread, each with its own lane. The handle table
+answers at once, so of several threads that remove the same enemy, only one gets <code>true</code>:</p>
+<pre class="long"><code class="cs" data-kind="types">public struct EnemyRecorder
+{
+    public ConcurrentHandleTable Handles;
+    public CommandLanes&lt;EnemyLane&gt; Lanes;
+
+    public StableIndexHandle Add(int lane, in Enemy enemy)
+    {
+        ref var queues = ref Lanes[lane];
+        var handle = queues.Ids.Next(ref Handles);
+        queues.Adds.Write(new EnemyAdd { Handle = handle, Value = enemy });
+        return handle;
+    }
+
+    public bool SetHealth(int lane, in StableIndexHandle handle, float health)
+    {
+        if (Handles.IsAlive(handle) == false)
+            return false;
+
+        Lanes[lane].Healths.Write(new EnemyHealth { Handle = handle, Health = health });
+        return true;
+    }
+
+    public bool Remove(int lane, in StableIndexHandle handle)
+    {
+        if (Handles.TryRemove(handle) == false)
+            return false;
+
+        Lanes[lane].Removes.Write(handle);
+        return true;
+    }
+}</code></pre>
+
+<h3><span class="n">9.2</span>Create and dispose the store</h3>
+<p>Threads use the recorder through a pointer, so allocate it once, aligned to 64 bytes. The <b>epoch</b> tells the gates one
+store from the next: use another number each time, never 0. This store keeps an enemy at the index of its ID, and the
+version it is alive with, 0 for none:</p>
+<pre class="long"><code class="cs" data-kind="types">public unsafe partial struct EnemyStore : IDisposable
+{
+    public EnemyRecorder* Recorder;
+    public WriterGates* Gates;
+    public uint Epoch;
+
+    public NativeList&lt;Enemy&gt; Enemies;
+    public NativeList&lt;int&gt; Versions;
+
+    public EnemyStore(uint epoch)
+    {
+        var size = sizeof(EnemyRecorder);
+        Recorder = (EnemyRecorder*)UnsafeUtility.Malloc(size, 64, Allocator.Persistent);
+        *Recorder = new EnemyRecorder
+        {
+            Handles = new ConcurrentHandleTable(0, int.MaxValue),
+            Lanes = CommandLanes&lt;EnemyLane&gt;.Create()
+        };
+        Gates = WriterGates.Open(epoch);
+        Epoch = epoch;
+        Enemies = new NativeList&lt;Enemy&gt;(Allocator.Persistent);
+        Versions = new NativeList&lt;int&gt;(Allocator.Persistent);
+    }
+
+    public void Dispose()
+    {
+        // Waits for writers inside a call. Those that come later aren't let in.
+        WriterGates.Close(Gates, Epoch);
+
+        Recorder-&gt;Lanes.Dispose();
+        Recorder-&gt;Handles.Dispose();
+        UnsafeUtility.Free(Recorder, Allocator.Persistent);
+        Enemies.Dispose();
+        Versions.Dispose();
+    }
+}</code></pre>
+
+<h3><span class="n">9.3</span>Record from jobs and threads</h3>
+<p>Exactly one thread may use a lane at a time:</p>
+<table>
+	<tr><th>Who</th><th>Lane</th><th>Gate</th></tr>
+	<tr><td>The main thread</td><td><code>CommandLaneIndex.Main</code></td><td>not needed</td></tr>
+	<tr><td>A job</td><td><code>CommandLaneIndex.FirstShared</code> + its thread index</td><td><code>TryEnter</code> with owner 0, then <code>Leave</code></td></tr>
+	<tr><td>Your own thread</td><td>the one <code>TryOwn</code> gives it, up to 32 at once</td><td><code>TryEnter</code> with its owner, then <code>Leave</code></td></tr>
+</table>
+<p>A job gets its thread index from a field with <code>[NativeSetThreadIndex]</code>:</p>
+<pre class="long"><code class="cs" data-kind="types">[BurstCompile]
+public unsafe struct SpawnJob : IJobParallelFor
+{
+    [NativeDisableUnsafePtrRestriction] public EnemyRecorder* Recorder;
+    [NativeDisableUnsafePtrRestriction] public WriterGates* Gates;
+    public uint Epoch;
+
+    [NativeSetThreadIndex] private int _threadIndex;
+
+    public void Execute(int index)
+    {
+        var lane = CommandLaneIndex.FirstShared + _threadIndex;
+        if (WriterGates.TryEnter(Gates, Epoch, lane, 0) == false)
+            return; // the store is gone
+
+        Recorder-&gt;Add(lane, new Enemy { Health = 10f + index });
+        WriterGates.Leave(Gates, lane);
+    }
+}</code></pre>
+<pre><code class="cs" data-kind="body" data-group="recording">var store = new EnemyStore(1);
+
+// The main thread records without a gate. The handle works at once.
+var boss = store.Recorder-&gt;Add(CommandLaneIndex.Main, new Enemy { Health = 500f });
+store.Recorder-&gt;SetHealth(CommandLaneIndex.Main, boss, 400f);
+
+var spawning = new SpawnJob
+{
+    Recorder = store.Recorder,
+    Gates = store.Gates,
+    Epoch = store.Epoch
+}.Schedule(1000, 64);</code></pre>
+<p>A thread of your own takes a lane when it starts and gives it back with <code>Disown</code> when it is done:</p>
+<pre><code class="cs" data-kind="body" data-group="recording">var thread = new System.Threading.Thread(() =&gt;
+{
+    if (WriterGates.TryOwn(store.Gates, store.Epoch, out var lane, out var owner) == false)
+        return; // all 32 are taken, or the store is gone
+
+    if (WriterGates.TryEnter(store.Gates, store.Epoch, lane, owner))
+    {
+        store.Recorder-&gt;Remove(lane, boss);
+        WriterGates.Leave(store.Gates, lane);
+    }
+
+    WriterGates.Disown(store.Gates, store.Epoch, lane, owner);
+});
+thread.Start();</code></pre>
+
+<h3><span class="n">9.4</span>Apply the changes</h3>
+<p>One thread applies everything that was recorded so far, for example once per frame. Others may go on recording meanwhile;
+what they add after the snapshot waits for the next time.</p>
+<ol>
+	<li><b>Snapshot</b> every queue, one kind after the other: removals first, adds last. The add of every enemy that a change
+	or a removal names is then part of the same round.</li>
+	<li><b>Read</b> the queues with <code>TryRead</code> until it returns false: adds, then changes, then removals.</li>
+	<li><b>Free</b> the IDs of removed enemies: <code>Link</code> each one, then call <code>Free</code> once. They aren't
+	issued again before that.</li>
+	<li><b>Recycle</b> every queue, also when there was nothing to read: it keeps the memory for the next frames and frees it
+	after 600 idle ones.</li>
+</ol>
+<pre class="long"><code class="cs" data-kind="types">public unsafe partial struct EnemyStore
+{
+    public void Apply()
+    {
+        ref var handles = ref Recorder-&gt;Handles;
+        ref var lanes = ref Recorder-&gt;Lanes;
+
+        // Lanes.End is read again in every loop: a thread may just have made its lane.
+        for (var i = 0; i &lt; lanes.End; i++)
+            if (lanes.TryGet(i, out var lane))
+                lane-&gt;Removes.Snapshot();
+
+        for (var i = 0; i &lt; lanes.End; i++)
+            if (lanes.TryGet(i, out var lane))
+                lane-&gt;Healths.Snapshot();
+
+        for (var i = 0; i &lt; lanes.End; i++)
+            if (lanes.TryGet(i, out var lane))
+                lane-&gt;Adds.Snapshot();
+
+        Enemies.Resize(handles.IssuedEnd, NativeArrayOptions.ClearMemory);
+        Versions.Resize(handles.IssuedEnd, NativeArrayOptions.ClearMemory);
+
+        for (var i = 0; i &lt; lanes.End; i++)
+            if (lanes.TryGet(i, out var lane))
+                ApplyAdds(ref lane-&gt;Adds, ref handles);
+
+        for (var i = 0; i &lt; lanes.End; i++)
+            if (lanes.TryGet(i, out var lane))
+                ApplyHealths(ref lane-&gt;Healths);
+
+        int first = 0, last = 0;
+        for (var i = 0; i &lt; lanes.End; i++)
+            if (lanes.TryGet(i, out var lane))
+                ApplyRemoves(ref lane-&gt;Removes, ref handles, ref first, ref last);
+
+        if (first != 0)
+            handles.Free(first, last);
+
+        for (var i = 0; i &lt; lanes.End; i++)
+            if (lanes.TryGet(i, out var lane))
+            {
+                lane-&gt;Adds.Recycle();
+                lane-&gt;Healths.Recycle();
+                lane-&gt;Removes.Recycle();
+            }
+    }
+}</code></pre>
+<p><code>TryRead</code> gives the items in blocks. Compare versions before you touch an enemy: a change that was recorded while
+another thread removed its enemy can arrive after the ID was issued again, and must not reach the new one.</p>
+<pre class="long"><code class="cs" data-kind="types">public unsafe partial struct EnemyStore
+{
+    private void ApplyAdds(ref CommandQueue&lt;EnemyAdd&gt; queue, ref ConcurrentHandleTable handles)
+    {
+        while (queue.TryRead(out var adds, out var count))
+            for (var i = 0; i &lt; count; i++)
+            {
+                var handle = adds[i].Handle;
+                if (handles.IsAlive(handle) == false)
+                    continue; // removed already
+
+                Enemies[handle.Index] = adds[i].Value;
+                Versions[handle.Index] = handle.Version;
+            }
+    }
+
+    private void ApplyHealths(ref CommandQueue&lt;EnemyHealth&gt; queue)
+    {
+        while (queue.TryRead(out var changes, out var count))
+            for (var i = 0; i &lt; count; i++)
+                if (Versions[changes[i].Handle.Index] == changes[i].Handle.Version)
+                    Enemies.ElementAt(changes[i].Handle.Index).Health = changes[i].Health;
+    }
+
+    private void ApplyRemoves(ref CommandQueue&lt;StableIndexHandle&gt; queue,
+        ref ConcurrentHandleTable handles, ref int first, ref int last)
+    {
+        while (queue.TryRead(out var removes, out var count))
+            for (var i = 0; i &lt; count; i++)
+            {
+                var id = removes[i].Index;
+                if (Versions[id] == removes[i].Version)
+                    Versions[id] = 0;
+
+                if (first == 0)
+                    last = id; // the one linked first is the list's last
+                handles.Link(id, ref first);
+            }
+    }
+}</code></pre>
+<pre><code class="cs" data-kind="body" data-group="recording">spawning.Complete();
+thread.Join();
+store.Apply(); // 1,000 enemies; the boss was removed before it ever appeared
+
+store.Dispose();</code></pre>
+<p>Waiting for the job and the thread isn't required: <code>Apply</code> and <code>Dispose</code> work while they are still
+recording. Here it makes the result certain.</p>
+
+<h3><span class="n">9.5</span>Rules</h3>
+<ul>
+	<li><b>Keep the recorder in one place</b> and pass a pointer or <code>ref</code>. Copies of a queue or of the handle table
+	don't share their state.</li>
+	<li><b>Enter shared lanes through their gate.</b> Every thread that isn't a job thread has thread index 0, also the main
+	thread while it runs a job, so several can meet in that lane.</li>
+	<li><b>Keep the time between <code>TryEnter</code> and <code>Leave</code> short,</b> and never enter a lane twice or call
+	<code>Close</code> in between: that waits forever.</li>
+	<li><b>A handle can be alive before its element exists,</b> until the next <code>Apply</code>. The table's
+	<code>IsAlive</code> answers whether you may record changes for it, the store's <code>Versions</code> whether there is
+	anything to read.</li>
+	<li><b>Order:</b> one lane's changes of the same kind keep their order. Between lanes there is none: when two threads change
+	the same enemy, the higher lane wins. <code>ChangeConflicts</code> counts such cases.</li>
+	<li><b>Data of any length</b> that belongs to a command (the points of a path) goes into a queue of its own. Write it before
+	the command, <code>Snapshot</code> it after the commands' queue, and read it with <code>TryRead(count, …)</code>.</li>
+</ul>
+<p>This store has gaps where enemies were removed. If you iterate all of them every frame, keep the data dense instead and
+store each enemy's dense index per ID, with a swap-back as in <a href="#slots">section 8</a>.</p>
+
+<h2 id="rules"><span class="n">10</span>Rules and safety checks</h2>
 <ul>
 	<li><b>Validate, then access.</b> <code>list[handle]</code> and <code>ElementAt(handle)</code> skip all checks for speed.
 	Call <code>IsValid(handle)</code> wherever a handle may be stale or come from another list. Reading through a stale
@@ -379,16 +696,17 @@ only does the handle bookkeeping. Use it directly when your data doesn't fit one
 	<li><b>Unsafe types</b> (<code>UnsafeStableIndexList</code>, <code>UnsafeSlotAllocator</code>,
 	<code>UnsafeSegmentAllocator</code>) have no safety handle: keep one instance and pass it by <code>ref</code>, and
 	dispose it yourself exactly once.</li>
-	<li><b>Threads.</b> One writer at a time; reads from several jobs at once are fine.</li>
+	<li><b>Threads.</b> One writer at a time; reads from several jobs at once are fine. The types of
+	<a href="#recording">section 9</a> have rules of their own.</li>
 	<li><b>Dispose</b> every list, including the managed <code>StableIndexList&lt;T&gt;</code>: its bookkeeping lives in
 	native memory.</li>
 </ul>
 
-<h2 id="reference"><span class="n">10</span>Script reference</h2>
+<h2 id="reference"><span class="n">11</span>Script reference</h2>
 <p>All types are in the <code>Saesentsessis.Collections</code> namespace. The full API documentation is in the XML
 comments, which your IDE shows.</p>
 
-<h3><span class="n">10.1</span>StableIndexHandle</h3>
+<h3><span class="n">11.1</span>StableIndexHandle</h3>
 <table>
 	<tr><th>Member</th><th>Description</th></tr>
 	<tr><td><code>Index</code>, <code>Version</code></td><td>The stable ID and the slot version the handle was issued for.</td></tr>
@@ -397,7 +715,7 @@ comments, which your IDE shows.</p>
 	<tr><td><code>==</code>, <code>Equals</code>, <code>GetHashCode</code></td><td>Handles compare by ID and version, so they work as dictionary keys.</td></tr>
 </table>
 
-<h3><span class="n">10.2</span>Lists: StableIndexList, NativeStableIndexList, UnsafeStableIndexList</h3>
+<h3><span class="n">11.2</span>Lists: StableIndexList, NativeStableIndexList, UnsafeStableIndexList</h3>
 <table>
 	<tr><th>Member</th><th>Description</th></tr>
 	<tr><td><code>new …(capacity, allocator)</code></td><td>Creates an empty list. The capacity rounds up to a power of two.</td></tr>
@@ -416,7 +734,7 @@ comments, which your IDE shows.</p>
 	<tr><td><code>IsCreated</code>, <code>Dispose()</code>, <code>Dispose(JobHandle)</code></td><td>Whether the list is allocated; free it now or after a job.</td></tr>
 </table>
 
-<h3><span class="n">10.3</span>Generational lists</h3>
+<h3><span class="n">11.3</span>Generational lists</h3>
 <p><code>GenerationalStableIndexList&lt;T&gt;</code>, <code>NativeGenerationalStableIndexList&lt;T&gt;</code> and
 <code>UnsafeGenerationalStableIndexList&lt;T&gt;</code> have the members of their list, plus:</p>
 <table>
@@ -426,7 +744,7 @@ comments, which your IDE shows.</p>
 	<tr><td><code>BumpGeneration()</code></td><td>Unsafe variant: mark a change made through <code>ref</code> access.</td></tr>
 </table>
 
-<h3><span class="n">10.4</span>UnsafeSegmentAllocator&lt;T&gt; and Segment</h3>
+<h3><span class="n">11.4</span>UnsafeSegmentAllocator&lt;T&gt; and Segment</h3>
 <table>
 	<tr><th>Member</th><th>Description</th></tr>
 	<tr><td><code>new UnsafeSegmentAllocator&lt;T&gt;(capacity, allocator)</code></td><td>Creates the shared buffer (rounded up to a power of two).</td></tr>
@@ -440,7 +758,7 @@ comments, which your IDE shows.</p>
 	<tr><td><code>Segment.Null</code>, <code>Length</code>, <code>IsNull</code></td><td>The empty segment (the default value), a segment's element count, and the null test.</td></tr>
 </table>
 
-<h3><span class="n">10.5</span>UnsafeSlotAllocator and NativeSlotAllocator</h3>
+<h3><span class="n">11.5</span>UnsafeSlotAllocator and NativeSlotAllocator</h3>
 <table>
 	<tr><th>Member</th><th>Description</th></tr>
 	<tr><td><code>Allocate(out version)</code></td><td>A new ID and its version. Its dense index is the old <code>Length</code>.</td></tr>
@@ -451,7 +769,52 @@ comments, which your IDE shows.</p>
 	<tr><td><code>Length</code>, <code>Capacity</code>, <code>Clear()</code>, <code>Dispose()</code></td><td>As in the lists.</td></tr>
 </table>
 
-<h2 id="benchmarks"><span class="n">11</span>Benchmarks sample</h2>
+<h3><span class="n">11.6</span>CommandQueue&lt;T&gt;</h3>
+<table>
+	<tr><th>Member</th><th>Description</th></tr>
+	<tr><td><code>Write(item)</code></td><td>Writer: appends an item. <code>default</code> is an empty queue and allocates nothing before the first item.</td></tr>
+	<tr><td><code>BeginWrite(count, out room)</code>, <code>EndWrite(count)</code></td><td>Writer: room for up to <code>count</code> items in a row, then hands over the ones written. Repeat for the rest.</td></tr>
+	<tr><td><code>Snapshot()</code></td><td>Reader: how far <code>TryRead</code> goes. Returns the number of items ready.</td></tr>
+	<tr><td><code>TryRead(out items, out count)</code>, <code>TryRead(most, …)</code></td><td>Reader: the next block of items, at most <code>most</code>. They stay valid until <code>Recycle</code>.</td></tr>
+	<tr><td><code>Recycle()</code></td><td>Reader: gives back the memory of what was read; call it once per round.</td></tr>
+	<tr><td><code>Dispose()</code></td><td>Frees the memory, once nobody uses the queue any more.</td></tr>
+</table>
+
+<h3><span class="n">11.7</span>CommandLanes&lt;TLane&gt; and CommandLaneIndex</h3>
+<table>
+	<tr><th>Member</th><th>Description</th></tr>
+	<tr><td><code>CommandLanes&lt;TLane&gt;.Create()</code></td><td>An empty set of lanes. Copies are the same set.</td></tr>
+	<tr><td><code>this[lane]</code></td><td>Writer: its lane by reference, made on first use.</td></tr>
+	<tr><td><code>TryGet(lane, out pointer)</code>, <code>End</code></td><td>Reader: a lane, if it was ever used; one past the highest one used.</td></tr>
+	<tr><td><code>Dispose()</code></td><td>Disposes and frees every lane.</td></tr>
+	<tr><td><code>Main</code>, <code>FirstShared</code>, <code>FirstOwned</code></td><td><code>CommandLaneIndex</code>: the main thread's lane, the one of thread index 0, the first for a single writer.</td></tr>
+	<tr><td><code>OwnedCount</code>, <code>Count</code></td><td><code>CommandLaneIndex</code>: lanes for single writers (32), and all of them.</td></tr>
+</table>
+
+<h3><span class="n">11.8</span>ConcurrentHandleTable and IdCache</h3>
+<table>
+	<tr><th>Member</th><th>Description</th></tr>
+	<tr><td><code>new ConcurrentHandleTable(first, end)</code></td><td>IDs from <code>first</code> to <code>end - 1</code>. Memory is allocated as they are used, 8 bytes each.</td></tr>
+	<tr><td><code>IdCache.Next(ref table)</code></td><td>A new, living handle; <code>StableIndexHandle.Null</code> if every ID is in use.</td></tr>
+	<tr><td><code>Take(ids, count)</code>, <code>Issue(id)</code></td><td>What <code>IdCache</code> does: reserve up to <code>count</code> IDs, then make one alive.</td></tr>
+	<tr><td><code>IsAlive(handle)</code>, <code>TryGetAlive(id, out handle)</code></td><td>Whether a handle is alive; the handle an ID is alive with.</td></tr>
+	<tr><td><code>TryRemove(handle)</code></td><td>Ends a handle's life. Of several threads, a single one gets true.</td></tr>
+	<tr><td><code>Link(id, ref first)</code>, <code>Free(first, last)</code></td><td>Reader: collect the IDs of removed handles, then let all of them be issued again.</td></tr>
+	<tr><td><code>IssuedEnd</code>, <code>Dispose()</code></td><td>One past the highest ID ever taken; free the memory.</td></tr>
+</table>
+
+<h3><span class="n">11.9</span>WriterGates and ChangeConflicts</h3>
+<table>
+	<tr><th>Member</th><th>Description</th></tr>
+	<tr><td><code>Open(epoch)</code>, <code>Close(gates, epoch)</code></td><td>Main thread: gates for a new recorder; wait until no writer is inside and let none in again.</td></tr>
+	<tr><td><code>IsOpen(gates, epoch)</code></td><td>Whether the recorder still exists.</td></tr>
+	<tr><td><code>TryEnter(gates, epoch, lane, owner)</code>, <code>Leave(gates, lane)</code></td><td>Around every writer's call. Don't call <code>Leave</code> after a <code>TryEnter</code> that returned false.</td></tr>
+	<tr><td><code>TryOwn(gates, epoch, out lane, out owner)</code>, <code>Disown(…)</code></td><td>Take a lane for one writer, and give it back.</td></tr>
+	<tr><td><code>ChangeConflicts.Begin(count, lanes)</code></td><td>Before one kind of change is applied: the number of elements, and of lanes that have such changes.</td></tr>
+	<tr><td><code>ChangeConflicts.Note(index, lane, ref conflicts)</code></td><td>For each change: raises <code>conflicts</code> if the element's last change came from another lane.</td></tr>
+</table>
+
+<h2 id="benchmarks"><span class="n">12</span>Benchmarks sample</h2>
 <p>The package's <b>Benchmarks</b> sample measures the lists and the segment allocator against Unity's containers and the
 usual alternatives (hash maps, free lists, one list per small array) from 1,000 to 1,000,000 elements, in Burst jobs and
 in plain C#. It also reports memory per element and the number of allocations each container holds.</p>
@@ -464,7 +827,7 @@ in plain C#. It also reports memory per element and the number of allocations ea
 	data path, or to the path given by <code>-benchmarkOutput</code>.</li>
 </ol>
 
-<h2 id="support"><span class="n">12</span>Support and license</h2>
+<h2 id="support"><span class="n">13</span>Support and license</h2>
 <p>Questions, bug reports and feature requests:
 <a href="https://github.com/Saesentsessis/Unity-Collections-Specialized/issues">github.com/Saesentsessis/Unity-Collections-Specialized/issues</a>.
 The changelog (<code>CHANGELOG.md</code> in the package) lists every change and how to migrate between versions.</p>
