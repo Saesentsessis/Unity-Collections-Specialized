@@ -16,7 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `IdCache`: 32 IDs that a thread takes from the table at once, so that threads don't get in each other's way.
   - `WriterGates`: lets writers on other threads record safely while the owner may free its memory; also hands out lanes for single writers.
   - `ChangeConflicts`: counts changes of one item by two threads, in the Editor and development builds.
-- `Documentation.pdf`: a user guide for reading offline, with a chapter on recording changes from any thread.
+- A manual in `Documentation~`: a page each on the stable-index lists, `UnsafeSegmentAllocator<T>`, the slot allocators,
+  recording changes from any thread, and the Benchmarks sample. `Documentation.pdf` has the same pages for reading offline.
+  The README is now a short introduction that links to them.
 
 ### Fixed
 
