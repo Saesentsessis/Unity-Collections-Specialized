@@ -5,11 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.5.0] - Unreleased
+## [0.5.0] - 2026-12-30
 
 ### Added
 
-- Building blocks for recording changes from any thread and applying them later, at one point (see "Recording changes from any thread" in the readme):
+- Building blocks for recording changes from any thread and applying them later, at one point (see "Recording changes from any thread" in the manual):
   - `CommandQueue<T>`: a growing queue between one writing and one reading thread, without locks. Items never move. `Write`, or `BeginWrite` / `EndWrite` for many at once; `Snapshot`, `TryRead` (also at most n items) and `Recycle` on the reading side. Memory is used again, and freed after 600 idle `Recycle` calls. No allocation before the first item.
   - `CommandLanes<TLane>` and `CommandLaneIndex`: a set of queues per thread, made when the thread first uses it.
   - `ConcurrentHandleTable`: issues `StableIndexHandle`s and answers whether they are alive, from any thread, without locks. IDs are given back separately, once nothing uses their place any more. 256 bytes, and 8 per ID.
