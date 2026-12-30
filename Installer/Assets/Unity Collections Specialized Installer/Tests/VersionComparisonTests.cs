@@ -1,10 +1,9 @@
 /*
 ┌────────────────────────────────────────────────────────────────────────────┐
-│  Author: Ivan Murzak (https://github.com/IvanMurzak)                       │
-│  Repository: GitHub (https://github.com/IvanMurzak/Unity-Package-Template) │
-│  Copyright (c) 2025 Ivan Murzak                                            │
-│  Licensed under the MIT License.                                           │
-│  See the LICENSE file in the project root for more information.            │
+│  Unity Collections Specialized                                             │
+│  Custom-made third-party package — not affiliated with or endorsed by      │
+│  Unity Technologies.                                                       │
+│  Repository: https://github.com/Saesentsessis/Unity-Collections-Specialized│
 └────────────────────────────────────────────────────────────────────────────┘
 */
 using System.IO;
@@ -15,7 +14,7 @@ namespace Saesentsessis.Collections.Installer.Tests
     public class VersionComparisonTests
     {
         const string TestManifestPath = "Temp/Saesentsessis.Collections.Installer.Tests/test_manifest.json";
-        const string PackageId = "com.saesentsessis.unity-soa-generator";
+        const string PackageId = "com.saesentsessis.unity-collections-specialized";
 
         [SetUp]
         public void SetUp()
@@ -147,6 +146,85 @@ namespace Saesentsessis.Collections.Installer.Tests
                 ),
                 message: "Should install when current version is null"
             );
+        }
+
+        [Test]
+        public void AddScopedRegistryIfNeeded_PreventVersionDowngrade_Integration()
+        {
+            // Arrange - Create manifest with higher version
+            var versionParts = Installer.Version.Split('.');
+            var majorVersion = int.Parse(versionParts[0]);
+            var higherVersion = $"{majorVersion + 10}.0.0";
+            var manifest = new JSONObject
+            {
+                [Installer.Dependencies] = new JSONObject
+                {
+                    [PackageId] = higherVersion
+                },
+                [Installer.ScopedRegistries] = new JSONArray()
+            };
+            File.WriteAllText(TestManifestPath, manifest.ToString(2));
+
+            // Act - Run installer (should NOT downgrade)
+            Installer.AddScopedRegistryIfNeeded(TestManifestPath);
+
+            // Assert - Version should remain unchanged
+            var updatedContent = File.ReadAllText(TestManifestPath);
+            var updatedManifest = JSONObject.Parse(updatedContent);
+            var actualVersion = updatedManifest[Installer.Dependencies][PackageId];
+
+            Assert.AreEqual(higherVersion, actualVersion.ToString().Trim('"'),
+                "Version should not be downgraded from higher version");
+        }
+
+        [Test]
+        public void AddScopedRegistryIfNeeded_AllowVersionUpgrade_Integration()
+        {
+            // Arrange - Create manifest with lower version (0.0.1 is always lower)
+            var lowerVersion = "0.0.1";
+            var manifest = new JSONObject
+            {
+                [Installer.Dependencies] = new JSONObject
+                {
+                    [PackageId] = lowerVersion
+                },
+                [Installer.ScopedRegistries] = new JSONArray()
+            };
+            File.WriteAllText(TestManifestPath, manifest.ToString(2));
+
+            // Act - Run installer (should upgrade)
+            Installer.AddScopedRegistryIfNeeded(TestManifestPath);
+
+            // Assert - Version should be upgraded to installer version
+            var updatedContent = File.ReadAllText(TestManifestPath);
+            var updatedManifest = JSONObject.Parse(updatedContent);
+            var actualVersion = updatedManifest[Installer.Dependencies][PackageId];
+
+            Assert.AreEqual(Installer.Version, actualVersion.ToString().Trim('"'),
+                "Version should be upgraded to installer version");
+        }
+
+        [Test]
+        public void AddScopedRegistryIfNeeded_NoExistingDependency_InstallsNewVersion()
+        {
+            // Arrange - Create manifest without the package
+            var manifest = new JSONObject
+            {
+                [Installer.Dependencies] = new JSONObject(),
+                [Installer.ScopedRegistries] = new JSONArray()
+            };
+            File.WriteAllText(TestManifestPath, manifest.ToString(2));
+
+            // Act - Run installer
+            Installer.AddScopedRegistryIfNeeded(TestManifestPath);
+
+            // Assert - Package should be added with installer version
+            var updatedContent = File.ReadAllText(TestManifestPath);
+            var updatedManifest = JSONObject.Parse(updatedContent);
+            var actualVersion = updatedManifest[Installer.Dependencies][PackageId];
+
+            Assert.AreEqual(Installer.Version, actualVersion.ToString().Trim('"'),
+                "New package should be installed with installer version");
         }
     }
 }

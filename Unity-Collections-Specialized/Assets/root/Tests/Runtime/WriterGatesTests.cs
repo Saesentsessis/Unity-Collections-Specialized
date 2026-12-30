@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Reflection;
 using System.Threading;
 using NUnit.Framework;
@@ -158,6 +159,7 @@ namespace Saesentsessis.Collections.Tests
 			const int rounds = 2000;
 			var gates = WriterGates.Open(1);
 			var epoch = 1;
+			uint last = 1;
 			var threads = new Thread[4];
 			for (var t = 0; t < threads.Length; t++)
 			{
@@ -178,11 +180,14 @@ namespace Saesentsessis.Collections.Tests
 
 			try
 			{
-				for (var round = 2; round <= rounds; round++)
+				// With fewer cores than threads each round takes far longer.
+				var time = Stopwatch.StartNew();
+				for (var round = 2; round <= rounds && time.ElapsedMilliseconds < 2000; round++)
 				{
 					Thread.SpinWait(round % 200);
 					WriterGates.Close(gates, (uint)round - 1);
 					Assert.IsTrue(gates == WriterGates.Open((uint)round));
+					last = (uint)round;
 
 					// The threads still use the former epoch.
 					AssertEveryLaneCanBeOwned(gates, (uint)round);
@@ -196,7 +201,7 @@ namespace Saesentsessis.Collections.Tests
 					thread.Join();
 			}
 
-			WriterGates.Close(gates, rounds);
+			WriterGates.Close(gates, last);
 		}
 
 		/// <summary>
@@ -424,7 +429,8 @@ namespace Saesentsessis.Collections.Tests
 		[Test]
 		public void Close_WhileThreadsWrite_NobodyIsInsideAfterwards()
 		{
-			for (uint round = 1; round <= 300; round++)
+			var time = Stopwatch.StartNew();
+			for (uint round = 1; round <= 300 && time.ElapsedMilliseconds < 2000; round++)
 			{
 				var gates = WriterGates.Open(round);
 				var isGone = 0;

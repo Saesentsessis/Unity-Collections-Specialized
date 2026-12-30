@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `WriterGates`: lets writers on other threads record safely while the owner may free its memory; also hands out lanes for single writers.
   - `ChangeConflicts`: counts changes of one item by two threads, in the Editor and development builds.
 
+### Fixed
+
+- The `.unitypackage` installer adds the OpenUPM registry, as the readme says. Until now it only added the dependency, which Unity couldn't find in a project without that registry. A project that lists OpenUPM under another name keeps its entry.
+- The installer no longer contains its own tests. They don't compile without the Unity Test Framework, and then the installer didn't run.
+
 ## [0.4.1] - 2026-12-16
 
 ### Added

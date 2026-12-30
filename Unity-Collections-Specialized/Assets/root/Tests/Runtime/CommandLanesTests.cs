@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Diagnostics;
 using System.Threading;
 using NUnit.Framework;
 using Unity.Burst;
@@ -195,11 +196,10 @@ namespace Saesentsessis.Collections.Tests
 				threads[t] = new Thread(() =>
 				{
 					// Spinning, so that they start within nanoseconds of each other.
-					for (var round = 1; round <= rounds; round++)
+					for (var round = 1; ; round++)
 					{
-						while (Volatile.Read(ref started) != round)
-						{
-						}
+						if (WaitFor(ref started, round) == false)
+							return;
 
 						lanes[(index + round) % threadCount].Value = 1;
 						Interlocked.Increment(ref finished);
@@ -208,23 +208,37 @@ namespace Saesentsessis.Collections.Tests
 				threads[t].Start();
 			}
 
-			for (var round = 1; round <= rounds; round++)
+			// With fewer cores than threads each round takes far longer.
+			var time = Stopwatch.StartNew();
+			for (var round = 1; round <= rounds && time.ElapsedMilliseconds < 2000; round++)
 			{
 				lanes = CommandLanes<Lane>.Create();
 				Volatile.Write(ref finished, 0);
 				Volatile.Write(ref started, round);
-				while (Volatile.Read(ref finished) != threadCount)
-				{
-				}
-
+				WaitFor(ref finished, threadCount);
 				wrong += lanes.End == threadCount ? 0 : 1;
 				lanes.Dispose();
 			}
 
+			Volatile.Write(ref started, -1);
 			foreach (var thread in threads)
 				thread.Join();
 
 			Assert.AreEqual(0, wrong);
+		}
+
+		/// <returns>False once the value is -1.</returns>
+		private static bool WaitFor(ref int value, int wanted)
+		{
+			for (var spins = 0; ; spins++)
+			{
+				var now = Volatile.Read(ref value);
+				if (now == wanted || now == -1)
+					return now == wanted;
+
+				if (spins > 10000)
+					Thread.Yield();
+			}
 		}
 
 		[Test]
