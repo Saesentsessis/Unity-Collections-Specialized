@@ -4,6 +4,8 @@
     "references": [
         "UnityEngine.TestRunner",
         "Unity.Collections",
+        "Unity.Burst",
+        "Unity.Mathematics",
         "Saesentsessis.Collections"
     ],
     "includePlatforms": [],

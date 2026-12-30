@@ -8,6 +8,7 @@
 */
 #nullable enable
 using System.IO;
+using System.Linq;
 using UnityEngine;
 using System.Runtime.CompilerServices;
 
@@ -20,6 +21,17 @@ namespace Saesentsessis.Collections.Installer
 
         // Property names
         public const string Dependencies = "dependencies";
+        public const string ScopedRegistries = "scopedRegistries";
+        public const string Name = "name";
+        public const string Url = "url";
+        public const string Scopes = "scopes";
+
+        // Property values
+        public const string RegistryName = "package.openupm.com";
+        public const string RegistryUrl = "https://package.openupm.com";
+        public static readonly string[] PackageIds = new string[] {
+            "com.saesentsessis.unity-collections-specialized"         // this package
+        };
 
         /// <summary>
         /// Determines if the version should be updated. Only update if installer version is higher than current version.
@@ -76,6 +88,17 @@ namespace Saesentsessis.Collections.Installer
 
             var modified = false;
 
+            // --- Add scopes that no registry has yet
+            // Unity loads no packages at all when two registries have the same scope
+            foreach (var packageId in PackageIds)
+            {
+                if (HasScope(manifestJson[ScopedRegistries], packageId))
+                    continue;
+
+                AddScope(manifestJson, packageId);
+                modified = true;
+            }
+
             // --- Package Dependency (Version-aware installation)
             // Only update version if installer version is higher than current version
             // This prevents downgrades when users manually update to newer versions
@@ -97,6 +120,42 @@ namespace Saesentsessis.Collections.Installer
             // --- Write changes back to manifest
             if (modified)
                 File.WriteAllText(manifestPath, manifestJson.ToString(indent).Replace("\" : ", "\": "));
+        }
+
+        static bool HasScope(JSONNode scopedRegistries, string scope)
+        {
+            return scopedRegistries.Children.Any(registry => registry[Scopes].Children.Any(value => value.Value == scope));
+        }
+
+        static void AddScope(JSONNode manifestJson, string scope)
+        {
+            if (manifestJson[ScopedRegistries] == null)
+                manifestJson[ScopedRegistries] = new JSONArray();
+
+            var scopedRegistries = manifestJson[ScopedRegistries];
+
+            // Projects name OpenUPM as they like
+            var openUpmRegistry = scopedRegistries.Children.FirstOrDefault(registry => IsOpenUpm(registry[Url].Value));
+
+            if (openUpmRegistry == null)
+            {
+                scopedRegistries.Add(openUpmRegistry = new JSONObject
+                {
+                    [Name] = RegistryName,
+                    [Url] = RegistryUrl,
+                    [Scopes] = new JSONArray()
+                });
+            }
+
+            if (openUpmRegistry[Scopes] == null)
+                openUpmRegistry[Scopes] = new JSONArray();
+
+            openUpmRegistry[Scopes].Add(scope);
+        }
+
+        static bool IsOpenUpm(string url)
+        {
+            return string.Equals(url.TrimEnd('/'), RegistryUrl, System.StringComparison.OrdinalIgnoreCase);
         }
     }
 }

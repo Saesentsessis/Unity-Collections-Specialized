@@ -93,6 +93,7 @@ bump their generation once per batch.
 | `UnsafeSegmentAllocator<T>`            | One buffer renting power-of-two blocks (`Segment`) to many small growing arrays (buddy allocator) |
 | `UnsafeSlotAllocator` / `NativeSlotAllocator` | The handle / ID bookkeeping every list is built on, usable on its own         |
 | `StableIndexHandle`                    | Generation-safe handle; stale after the referenced element is removed                |
+| `CommandQueue<T>`, `CommandLanes<TLane>`, `ConcurrentHandleTable`, `IdCache`, `WriterGates`, `ChangeConflicts` | Building blocks for recording changes from any thread and applying them at one point |
 
 Managed and native/unsafe variants expose `Length` (element count) and `Capacity`
 (allocated slots). Prefer `Length` for sizing checks.
@@ -142,6 +143,103 @@ segments.Dispose();
 
 Blocks hold at least 8 bytes (their free-list links), so `MinOrder` is 1 for 4-byte elements: the
 smallest segment of `int` holds 2.
+
+### Recording changes from any thread
+
+Jobs and threads often want to add, change and remove elements while something else reads them. These types let
+every thread record its changes without waiting, and one thread apply all of them later, at one point:
+
+| Type | Job |
+|------|-----|
+| `CommandQueue<T>` | Growing queue between one writing and one reading thread, without locks |
+| `CommandLanes<TLane>`, `CommandLaneIndex` | A set of queues per thread, made on first use |
+| `ConcurrentHandleTable` | Issues and checks handles from any thread, before the element exists |
+| `IdCache` | 32 IDs a thread takes at once |
+| `WriterGates` | Keeps writers out once the owner has freed its memory |
+| `ChangeConflicts` | Counts changes of one element by two threads (Editor and development builds) |
+
+They are pointers and atomics without safety handles: keep each one in a place that doesn't move, and pass it by
+`ref` or pointer. What threads share lies in cache lines of its own.
+
+```csharp
+struct AddCommand // not a tuple: Burst 2.0 (Unity 6000.7) doesn't compile queues of those
+{
+    public StableIndexHandle Handle;
+    public float Value;
+}
+
+struct Lane : IDisposable
+{
+    public CommandQueue<AddCommand> Adds;
+    public CommandQueue<StableIndexHandle> Removes;
+    public IdCache Ids;
+
+    public void Dispose()
+    {
+        Adds.Dispose();
+        Removes.Dispose();
+    }
+}
+
+struct Recorder // allocated once, with 64-byte alignment
+{
+    public ConcurrentHandleTable Handles; // new ConcurrentHandleTable(0, int.MaxValue)
+    public CommandLanes<Lane> Lanes;      // CommandLanes<Lane>.Create()
+
+    // Exactly one thread uses a lane at a time: CommandLaneIndex.Main is for the main thread, the others go through WriterGates (below).
+    public StableIndexHandle Add(int lane, float value)
+    {
+        ref var queues = ref Lanes[lane];
+        var handle = queues.Ids.Next(ref Handles);
+        queues.Adds.Write(new AddCommand { Handle = handle, Value = value });
+        return handle;
+    }
+
+    public bool Remove(int lane, in StableIndexHandle handle)
+    {
+        if (Handles.TryRemove(handle) == false)
+            return false;
+
+        Lanes[lane].Removes.Write(handle);
+        return true;
+    }
+}
+```
+
+The thread that applies the changes goes through the lanes up to `Lanes.End`:
+
+1. `Snapshot` every queue in one pass per kind, removals first and adds last. The add of everything a command names is
+   then always part of the same round. Read `Lanes.End` again for each pass: a thread may just have made its lane.
+2. Read the queues with `TryRead` until it returns false: adds, then changes, then removals. Skip an add whose handle
+   is dead already, and remember each element's handle version: a change is only for the element with the same version.
+   One that was recorded while another thread removed the element can arrive after its ID was issued again.
+3. Give the IDs of what was removed back with `Link` and one `Free`. They aren't issued again before that.
+4. `Recycle` every queue, also when there was nothing to read.
+
+If commands have data of any length (the points of a path, say), put it into a queue of its own: write it before the
+command, `Snapshot` it after the commands' queue, and read it with `TryRead(count, ...)`.
+
+Every writer but the main thread goes through `WriterGates`. It keeps two threads out of one lane, and writers away
+from memory that is gone:
+
+```csharp
+// Main thread. The epoch is another number for every recorder, never 0.
+var gates = WriterGates.Open(epoch);
+
+// In a job: the lane of its thread, with a [NativeSetThreadIndex] field. Threads that aren't job threads share index 0.
+var lane = CommandLaneIndex.FirstShared + threadIndex;
+if (WriterGates.TryEnter(gates, epoch, lane, 0))
+{
+    recorder->Add(lane, value);
+    WriterGates.Leave(gates, lane);
+}
+
+// A C# thread that records much gets a lane of its own, and gives it back with Disown.
+WriterGates.TryOwn(gates, epoch, out var ownLane, out var owner); // then TryEnter(gates, epoch, ownLane, owner)
+
+// Main thread, before the recorder's memory is freed: returns once no writer is inside. Later calls do nothing.
+WriterGates.Close(gates, epoch);
+```
 
 ## Migrating from 0.3.x
 
@@ -248,7 +346,7 @@ Or manually add the scoped registry to your `Packages/manifest.json`:
 ```json
 {
   "dependencies": {
-    "com.saesentsessis.unity-collections-specialized": "0.4.1"
+    "com.saesentsessis.unity-collections-specialized": "0.5.0"
   },
   "scopedRegistries": [
     {
@@ -265,7 +363,7 @@ Or manually add the scoped registry to your `Packages/manifest.json`:
 ### Method 2: Unity package installer
 
 1. Download the latest `.unitypackage` from [GitHub Releases page](https://github.com/Saesentsessis/Unity-Collections-Specialized/releases).
-   - _Direct Link:_ [Unity-Collections-Specialized-Installer.unitypackage](https://github.com/Saesentsessis/Unity-Collections-Specialized/releases/download/0.4.1/Unity-Collections-Specialized-Installer.unitypackage)
+   - _Direct Link:_ [Unity-Collections-Specialized-Installer.unitypackage](https://github.com/Saesentsessis/Unity-Collections-Specialized/releases/download/0.5.0/Unity-Collections-Specialized-Installer.unitypackage)
 2. Import the downloaded package into your Unity project.
 3. The installer will automatically configure OpenUPM in your `manifest.json` file and install the package dependencies.
 
@@ -282,7 +380,7 @@ https://github.com/Saesentsessis/Unity-Collections-Specialized.git?path=Unity-Co
 You can specify exact release version of this package like this:
 
 ```txt
-https://github.com/Saesentsessis/Unity-Collections-Specialized.git?path=Unity-Collections-Specialized/Assets/root#0.4.1
+https://github.com/Saesentsessis/Unity-Collections-Specialized.git?path=Unity-Collections-Specialized/Assets/root#0.5.0
 ```
 
 ## License

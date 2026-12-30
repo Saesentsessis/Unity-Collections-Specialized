@@ -1,12 +1,13 @@
 """Builds the package's PDF guide from docs/guide/guide.html.
 
 Usage:
-    python commands/build_guide.py [--editor <Unity Editor folder>] [--chrome <chrome.exe>] [--skip-compile]
+    python commands/build_guide.py [--editor <Unity Editor folder>] [--chrome <chrome.exe>] [--project <Unity project>] [--skip-compile]
 
 Steps:
 1. Compiles every C# block of the guide (class="cs", data-kind "types" or "body") against the package as built in the
    development project's Library/ScriptAssemblies, with Unity's own Roslyn compiler, so the guide never shows code that
-   doesn't compile. Open the development project in Unity once after changing the package so its assemblies are fresh.
+   doesn't compile. Open the development project in Unity once after changing the package so its assemblies are fresh, or
+   name another project that has compiled the current package.
 2. Prints the page to Unity-Collections-Specialized/Assets/root/Documentation.pdf with headless Chrome, the version
    taken from package.json.
 """
@@ -27,11 +28,12 @@ SOURCE = os.path.join(ROOT, "docs", "guide", "guide.html")
 OUTPUT = os.path.join(PACKAGE, "Documentation.pdf")
 BLOCK = re.compile(r'<code class="cs"([^>]*)>(.*?)</code>', re.S)
 ATTRIBUTE = re.compile(r'data-(\w+)="([^"]*)"')
-USINGS = ["System", "Saesentsessis.Collections", "Unity.Burst", "Unity.Collections", "Unity.Jobs", "Unity.Mathematics"]
+USINGS = ["System", "Saesentsessis.Collections", "Unity.Burst", "Unity.Collections",
+          "Unity.Collections.LowLevel.Unsafe", "Unity.Jobs", "Unity.Mathematics"]
 
 
-def default_editor():
-    version_file = os.path.join(PROJECT, "ProjectSettings", "ProjectVersion.txt")
+def default_editor(project):
+    version_file = os.path.join(project, "ProjectSettings", "ProjectVersion.txt")
     version = re.search(r"m_EditorVersion: (\S+)", open(version_file, encoding="utf-8").read()).group(1)
     return f"C:/Program Files/Unity/Hub/Editor/{version}/Editor"
 
@@ -67,13 +69,13 @@ def snippet_source(page):
     return "\n".join(lines), len(types) + sum(len(c) for c in groups.values())
 
 
-def compile_snippets(page, editor, work):
+def compile_snippets(page, project, editor, work):
     source, count = snippet_source(page)
     source_path = os.path.join(work, "GuideSnippets.cs")
     open(source_path, "w", encoding="utf-8").write(source)
 
     data = os.path.join(editor, "Data")
-    assemblies = os.path.join(PROJECT, "Library", "ScriptAssemblies")
+    assemblies = os.path.join(project, "Library", "ScriptAssemblies")
     references = [os.path.join(assemblies, name) for name in
                   ("Saesentsessis.Collections.dll", "Unity.Collections.dll", "Unity.Burst.dll", "Unity.Mathematics.dll")]
     references += glob.glob(os.path.join(data, "Managed", "UnityEngine", "*.dll"))
@@ -110,6 +112,7 @@ def print_pdf(page, chrome, work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--editor", default=None, help="Unity Editor folder (default: the project's version in the Hub)")
+    parser.add_argument("--project", default=PROJECT, help="Unity project with the compiled package (default: the development project)")
     parser.add_argument("--chrome", default="C:/Program Files/Google/Chrome/Application/chrome.exe")
     parser.add_argument("--skip-compile", action="store_true")
     args = parser.parse_args()
@@ -117,7 +120,7 @@ def main():
     page = open(SOURCE, encoding="utf-8").read()
     with tempfile.TemporaryDirectory() as work:
         if args.skip_compile == False:
-            compile_snippets(page, args.editor or default_editor(), work)
+            compile_snippets(page, args.project, args.editor or default_editor(args.project), work)
         print_pdf(page, args.chrome, work)
 
 
