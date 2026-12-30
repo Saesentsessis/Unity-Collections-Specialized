@@ -4,15 +4,15 @@
 	/// IDs one thread took from a <see cref="ConcurrentHandleTable"/> in advance, so most new handles don't touch what other threads write.
 	/// </summary>
 	/// <remarks>
-	/// <c>default</c> is an empty one. One thread uses it at a time, always with the same table. IDs it still holds when it is dropped are never issued. 128
-	/// bytes.
+	/// <c>default</c> is an empty one. One thread uses it at a time, always with the same table. IDs it still holds when it is dropped are never issued.
 	/// </remarks>
 	public unsafe struct IdCache
 	{
 		/// <summary>
-		/// How many IDs it takes at once.
+		/// How many IDs it takes at once: four cache lines of the table's entries, so that threads with new IDs write to different ones
+		/// (if the table's first ID is a multiple of 8, and every block is taken by a cache).
 		/// </summary>
-		public const int Block = 31;
+		public const int Block = 32;
 
 		private int _count;
 		private fixed int _ids[Block];

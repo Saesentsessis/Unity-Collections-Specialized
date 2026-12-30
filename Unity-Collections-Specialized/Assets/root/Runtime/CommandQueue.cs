@@ -134,8 +134,12 @@ namespace Saesentsessis.Collections
 
 		/// <summary>
 		/// Reader: like <see cref="TryRead(out T*, out int)"/>, but no more than <paramref name="most"/> items. For items that belong to something else
-		/// that says how many they are.
+		/// that says how many they are, such as the boxes of a command.
 		/// </summary>
+		/// <remarks>
+		/// They are all there if the writer writes them before what they belong to, and the reader calls <see cref="Snapshot"/> on their queue after it did on the
+		/// other.
+		/// </remarks>
 		/// <param name="count">Fewer than <paramref name="most"/> at the end of a chunk. Call again for the rest.</param>
 		/// <returns>False if there are none left, or <paramref name="most"/> isn't above 0.</returns>
 		public bool TryRead(int most, out T* items, out int count)

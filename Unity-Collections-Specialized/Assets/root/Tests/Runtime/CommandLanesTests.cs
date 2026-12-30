@@ -180,6 +180,54 @@ namespace Saesentsessis.Collections.Tests
 		}
 
 		[Test]
+		public void ManyThreads_MakeLanesAtOnce_EndCoversTheHighest()
+		{
+			const int threadCount = 4;
+			const int rounds = 10000;
+			CommandLanes<Lane> lanes = default;
+			var wrong = 0;
+			var started = 0;
+			var finished = 0;
+			var threads = new Thread[threadCount];
+			for (var t = 0; t < threadCount; t++)
+			{
+				var index = t;
+				threads[t] = new Thread(() =>
+				{
+					// Spinning, so that they start within nanoseconds of each other.
+					for (var round = 1; round <= rounds; round++)
+					{
+						while (Volatile.Read(ref started) != round)
+						{
+						}
+
+						lanes[(index + round) % threadCount].Value = 1;
+						Interlocked.Increment(ref finished);
+					}
+				});
+				threads[t].Start();
+			}
+
+			for (var round = 1; round <= rounds; round++)
+			{
+				lanes = CommandLanes<Lane>.Create();
+				Volatile.Write(ref finished, 0);
+				Volatile.Write(ref started, round);
+				while (Volatile.Read(ref finished) != threadCount)
+				{
+				}
+
+				wrong += lanes.End == threadCount ? 0 : 1;
+				lanes.Dispose();
+			}
+
+			foreach (var thread in threads)
+				thread.Join();
+
+			Assert.AreEqual(0, wrong);
+		}
+
+		[Test]
 		public void ParallelJob_InBurst_RecordsToTheLaneOfItsThread()
 		{
 			const int total = 200000;

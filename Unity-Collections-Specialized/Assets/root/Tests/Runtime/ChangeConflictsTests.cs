@@ -153,6 +153,17 @@ namespace Saesentsessis.Collections.Tests
 			Assert.AreEqual(1000 * One, count[0]);
 		}
 
+		/// <summary>
+		/// Without checks a lane too high for a mark must not look like another one.
+		/// </summary>
+		[Test]
+		public void Note_LaneTooHigh_WithoutChecks_IsLeftOut()
+		{
+			using var count = new NativeArray<int>(1, Allocator.TempJob);
+			new TooHighJob { Count = count }.Schedule().Complete();
+			Assert.AreEqual(One, count[0], "Only lane 4 after lane 3 counts.");
+		}
+
 #if ENABLE_UNITY_COLLECTIONS_CHECKS && (UNITY_EDITOR || DEVELOPMENT_BUILD)
 		[Test]
 		public void Note_OutOfRange_Throws()
@@ -173,6 +184,31 @@ namespace Saesentsessis.Collections.Tests
 			}
 		}
 #endif
+
+		[BurstCompile(CompileSynchronously = true, DisableSafetyChecks = true)]
+		private struct TooHighJob : IJob
+		{
+			public NativeArray<int> Count;
+
+			public void Execute()
+			{
+				ChangeConflicts conflicts = default;
+				var count = 0;
+				conflicts.Begin(2, 3);
+
+				// 255 would become the mark for "none", 256 the one of lane 0.
+				conflicts.Note(0, 3, ref count);
+				conflicts.Note(0, ChangeConflicts.MaxLanes, ref count);
+				conflicts.Note(0, ChangeConflicts.MaxLanes + 1, ref count);
+				conflicts.Note(0, -1, ref count);
+				conflicts.Note(0, 3, ref count);
+				conflicts.Note(0, 4, ref count);
+				conflicts.Note(1, ChangeConflicts.MaxLanes + 1, ref count);
+				conflicts.Note(1, 5, ref count);
+				conflicts.Dispose();
+				Count[0] = count;
+			}
+		}
 
 		[BurstCompile(CompileSynchronously = true)]
 		private struct NoteJob : IJob

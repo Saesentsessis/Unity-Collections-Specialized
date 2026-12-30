@@ -7,8 +7,8 @@ using Unity.Mathematics;
 namespace Saesentsessis.Collections
 {
 	/// <summary>
-	/// Counts items of which two lanes changed the same property between two commits, to warn about it. In the Editor and development builds only; elsewhere the
-	/// calls are left out.
+	/// Counts changes that met one of another lane: same item, same property, between two commits. To warn about it. In the Editor and development builds only;
+	/// elsewhere the calls are left out.
 	/// </summary>
 	/// <remarks>
 	/// For the thread that applies the commands. <c>default</c> is ready to use. One byte per item while there is something to look for.
@@ -16,7 +16,8 @@ namespace Saesentsessis.Collections
 	public unsafe struct ChangeConflicts : IDisposable
 	{
 		/// <summary>
-		/// Lanes from 0 to one below this can be told apart.
+		/// Lanes from 0 to one below this can be told apart; higher ones are left out. Unity has at most 128 job threads, so <see cref="CommandLaneIndex"/> stays
+		/// far below.
 		/// </summary>
 		public const int MaxLanes = byte.MaxValue;
 
@@ -69,6 +70,9 @@ namespace Saesentsessis.Collections
 
 			CollectionUtils.CheckIndexInRange(index, _count);
 			CollectionUtils.CheckIndexInRange(lane, MaxLanes);
+			if ((uint)lane >= MaxLanes)
+				return;
+
 			var mark = (byte)(lane + 1);
 			if (_lanes[index] != 0 && _lanes[index] != mark)
 				conflicts++;

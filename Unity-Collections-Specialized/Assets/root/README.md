@@ -154,9 +154,9 @@ every thread record its changes without waiting, and one thread apply all of the
 | `CommandQueue<T>` | Growing queue between one writing and one reading thread, without locks |
 | `CommandLanes<TLane>`, `CommandLaneIndex` | A set of queues per thread, made on first use |
 | `ConcurrentHandleTable` | Issues and checks handles from any thread, before the element exists |
-| `IdCache` | 31 IDs a thread takes at once |
+| `IdCache` | 32 IDs a thread takes at once |
 | `WriterGates` | Keeps writers out once the owner has freed its memory |
-| `ChangeConflicts` | Counts elements that two threads changed at the same time (Editor and development builds) |
+| `ChangeConflicts` | Counts changes of one element by two threads (Editor and development builds) |
 
 They are pointers and atomics without safety handles: keep each one in a place that doesn't move, and pass it by
 `ref` or pointer. What threads share lies in cache lines of its own.
@@ -180,7 +180,7 @@ struct Recorder // allocated once, with 64-byte alignment
     public ConcurrentHandleTable Handles; // new ConcurrentHandleTable(0, int.MaxValue)
     public CommandLanes<Lane> Lanes;      // CommandLanes<Lane>.Create()
 
-    // Any thread, each with its own lane: 0 on the main thread, CommandLaneIndex.FirstShared + thread index in jobs.
+    // Exactly one thread uses a lane at a time: CommandLaneIndex.Main is for the main thread, the others go through WriterGates (below).
     public StableIndexHandle Add(int lane, float value)
     {
         ref var queues = ref Lanes[lane];
@@ -204,13 +204,36 @@ The thread that applies the changes goes through the lanes up to `Lanes.End`:
 
 1. `Snapshot` every queue in one pass per kind, removals first and adds last. The add of everything a command names is
    then always part of the same round. Read `Lanes.End` again for each pass: a thread may just have made its lane.
-2. Read the queues with `TryRead` until it returns false: adds, then changes, then removals. An add whose handle is
-   dead already can be skipped.
+2. Read the queues with `TryRead` until it returns false: adds, then changes, then removals. Skip an add whose handle
+   is dead already, and remember each element's handle version: a change is only for the element with the same version.
+   One that was recorded while another thread removed the element can arrive after its ID was issued again.
 3. Give the IDs of what was removed back with `Link` and one `Free`. They aren't issued again before that.
 4. `Recycle` every queue, also when there was nothing to read.
 
-Writers that may outlive the recorder go through `WriterGates`: wrap each call in `TryEnter` and `Leave`, and call
-`Close` before freeing anything. It returns once no writer is inside, and later calls do nothing.
+If commands have data of any length (the points of a path, say), put it into a queue of its own: write it before the
+command, `Snapshot` it after the commands' queue, and read it with `TryRead(count, ...)`.
+
+Every writer but the main thread goes through `WriterGates`. It keeps two threads out of one lane, and writers away
+from memory that is gone:
+
+```csharp
+// Main thread. The epoch is another number for every recorder, never 0.
+var gates = WriterGates.Open(epoch);
+
+// In a job: the lane of its thread, with a [NativeSetThreadIndex] field. Threads that aren't job threads share index 0.
+var lane = CommandLaneIndex.FirstShared + threadIndex;
+if (WriterGates.TryEnter(gates, epoch, lane, 0))
+{
+    recorder->Add(lane, value);
+    WriterGates.Leave(gates, lane);
+}
+
+// A C# thread that records much gets a lane of its own, and gives it back with Disown.
+WriterGates.TryOwn(gates, epoch, out var ownLane, out var owner); // then TryEnter(gates, epoch, ownLane, owner)
+
+// Main thread, before the recorder's memory is freed: returns once no writer is inside. Later calls do nothing.
+WriterGates.Close(gates, epoch);
+```
 
 ## Migrating from 0.3.x
 

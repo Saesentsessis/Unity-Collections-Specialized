@@ -7,7 +7,11 @@ namespace Saesentsessis.Collections.Tests
 	public unsafe class IdCacheTests
 	{
 		[Test]
-		public void Size_IsTwoCacheLines() => Assert.AreEqual(128, sizeof(IdCache));
+		public void Size_HasNoGaps_AndABlockFillsCacheLinesOfTheTable()
+		{
+			Assert.AreEqual((IdCache.Block + 1) * sizeof(int), sizeof(IdCache));
+			Assert.AreEqual(0, IdCache.Block * 8 % 64, "Threads with new IDs would write to the same line.");
+		}
 
 		[Test]
 		public void Next_TakesABlockAtOnce_AndIssuesInOrder()
@@ -23,6 +27,31 @@ namespace Saesentsessis.Collections.Tests
 					Assert.IsTrue(table.IsAlive(handle));
 					Assert.AreEqual((i / IdCache.Block + 1) * IdCache.Block, table.IssuedEnd);
 				}
+			}
+			finally
+			{
+				table.Dispose();
+			}
+		}
+
+		[Test]
+		public void Next_TwoCaches_WriteToDifferentCacheLines()
+		{
+			const int idsPerLine = 8;
+			var table = new ConcurrentHandleTable(0, 10000);
+			var caches = new IdCache[2];
+			var ownerOfLine = new Dictionary<int, int>();
+			try
+			{
+				for (var i = 0; i < 5 * IdCache.Block; i++)
+					for (var owner = 0; owner < caches.Length; owner++)
+					{
+						var line = caches[owner].Next(ref table).Index / idsPerLine;
+						if (ownerOfLine.TryGetValue(line, out var before) && before != owner)
+							Assert.Fail($"IDs from {line * idsPerLine} on belong to both.");
+
+						ownerOfLine[line] = owner;
+					}
 			}
 			finally
 			{

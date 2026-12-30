@@ -20,8 +20,9 @@ namespace Saesentsessis.Collections
 	/// </summary>
 	/// <remarks>
 	/// <para>
-	/// <see cref="Open"/> and <see cref="Close"/> are for the main thread, everything else for any thread and for Burst. A writer keeps the pointer, the epoch
-	/// and its lane, and wraps each call in <see cref="TryEnter"/> and <see cref="Leave"/>.
+	/// <see cref="Open"/> and <see cref="Close"/> are for the main thread, everything else for any thread and for Burst. Whoever uses gates keeps the pointer and
+	/// the epoch together: other owners get the same memory later, and only the epoch tells them apart. A writer wraps each call in <see cref="TryEnter"/> and
+	/// <see cref="Leave"/>.
 	/// </para>
 	/// <para>
 	/// The locks are never contended when every thread has its own lane, and reading the lanes doesn't take them. Memory is never freed, only used again by the
@@ -38,20 +39,31 @@ namespace Saesentsessis.Collections
 		private const int CacheLine = 64;
 
 		/// <summary>
-		/// In the line that belongs to its lane. <see cref="CommandLaneIndex.Main"/> has none: that line holds <see cref="WriterGates"/> itself.
+		/// In the line that belongs to its lane. The one of <see cref="CommandLaneIndex.Main"/>, which writers don't use, also holds what all gates have in
+		/// common.
 		/// </summary>
 		[StructLayout(LayoutKind.Sequential, Size = CacheLine)]
 		private struct Gate
 		{
-			public int Held;
+			public Fields Value;
 
-			/// <summary>
-			/// Of a lane one writer owns: which one. 0: nobody.
-			/// </summary>
-			public int Owner;
+			public struct Fields
+			{
+				public int Held;
+
+				/// <summary>
+				/// Of a lane one writer owns: which one. 0: nobody.
+				/// </summary>
+				public int Owner;
+			}
 		}
 
 		private static readonly Stack<IntPtr> Spare = new Stack<IntPtr>();
+
+		/// <summary>
+		/// The main lane's.
+		/// </summary>
+		private Gate.Fields _main;
 
 		private int _epoch;
 		private int _lastOwner;
@@ -93,16 +105,18 @@ namespace Saesentsessis.Collections
 		}
 
 		/// <summary>
-		/// Main thread: no writer is inside any more once this returns, and none gets in. Does nothing if they are closed already.
+		/// Main thread: no writer of this epoch is inside any more once this returns, and none gets in. Does nothing if they are closed already, also if somebody
+		/// else has them by now. Not from inside of a gate: that never returns.
 		/// </summary>
-		public static void Close(WriterGates* gates)
+		/// <param name="epoch">What <see cref="Open"/> was called with.</param>
+		public static void Close(WriterGates* gates, uint epoch)
 		{
-			if (Interlocked.Exchange(ref gates->_epoch, 0) == 0)
+			if (gates == null || epoch == 0 || Interlocked.CompareExchange(ref gates->_epoch, 0, (int)epoch) != (int)epoch)
 				return;
 
 			// Writers lock first and look at the epoch then.
 			Thread.MemoryBarrier();
-			for (var lane = CommandLaneIndex.FirstShared; lane < gates->_laneCount; lane++)
+			for (var lane = 0; lane < gates->_laneCount; lane++)
 			{
 				var wait = new SpinWait();
 				while (Volatile.Read(ref GateOf(gates, lane)->Held) != 0)
@@ -117,26 +131,33 @@ namespace Saesentsessis.Collections
 		/// <summary>
 		/// Gives a writer a lane of its own.
 		/// </summary>
-		/// <returns>False if all <see cref="CommandLaneIndex.OwnedCount"/> are taken.</returns>
-		public static bool TryOwn(WriterGates* gates, out int lane, out int owner)
+		/// <returns>False if all <see cref="CommandLaneIndex.OwnedCount"/> are taken, or the gates are closed.</returns>
+		public static bool TryOwn(WriterGates* gates, uint epoch, out int lane, out int owner)
 		{
 			lane = 0;
 			owner = 0;
-			var free = Volatile.Read(ref gates->_free);
-			while (free != 0)
+			while (IsOpen(gates, epoch))
 			{
-				var bit = math.tzcnt(free);
-				var seen = Interlocked.CompareExchange(ref gates->_free, free & ~(1 << bit), free);
-				if (seen != free)
+				var free = Volatile.Read(ref gates->_free);
+				if (free == 0)
+					return false;
+
+				// Under the lane's lock: the gates can't be closed and opened again meanwhile, so the lane is taken in the right epoch.
+				var candidate = FirstOwned(gates) + math.tzcnt(free);
+				var gate = Lock(gates, candidate);
+				if (IsOpen(gates, epoch) && TryTakeFree(gates, free & -free))
 				{
-					free = seen;
-					continue;
+					do
+						owner = Interlocked.Increment(ref gates->_lastOwner);
+					while (owner == 0);
+
+					lane = candidate;
+					gate->Owner = owner;
+					Leave(gates, candidate);
+					return true;
 				}
 
-				lane = FirstOwned(gates) + bit;
-				owner = Interlocked.Increment(ref gates->_lastOwner);
-				Volatile.Write(ref GateOf(gates, lane)->Owner, owner);
-				return true;
+				Leave(gates, candidate);
 			}
 
 			return false;
@@ -166,10 +187,10 @@ namespace Saesentsessis.Collections
 		}
 
 		/// <summary>
-		/// Begins a writer's call. While it lasts, <see cref="Close"/> waits, so nothing is freed. Not twice at once on one lane: that never returns.
+		/// Begins a writer's call. While it lasts, <see cref="Close"/> waits, so nothing is freed. Not twice at once on one thread and lane: that never returns.
 		/// </summary>
 		/// <param name="gates">May be null; nobody gets in then.</param>
-		/// <param name="lane">The lane to record to and to <see cref="Leave"/>. Not <see cref="CommandLaneIndex.Main"/>.</param>
+		/// <param name="lane">The lane to record to and to <see cref="Leave"/>.</param>
 		/// <param name="owner">What <see cref="TryOwn"/> gave with it; 0 for a shared one.</param>
 		/// <returns>False if the gates are closed, or the lane isn't this writer's any more. Don't call <see cref="Leave"/> then.</returns>
 		public static bool TryEnter(WriterGates* gates, uint epoch, int lane, int owner)
@@ -177,14 +198,8 @@ namespace Saesentsessis.Collections
 			if (IsOpen(gates, epoch) == false)
 				return false;
 
-			var gate = GateOf(gates, lane);
-			while (Interlocked.Exchange(ref gate->Held, 1) != 0)
-				Common.Pause();
-
-			// Again: the owner closes first and looks at the locks then. On ARM an exchange alone may become visible after a later read.
-			if (X86.Sse2.IsSse2Supported == false)
-				Thread.MemoryBarrier();
-
+			// The epoch again: the owner closes first and looks at the locks then.
+			var gate = Lock(gates, lane);
 			if (IsOpen(gates, epoch) && Volatile.Read(ref gate->Owner) == owner)
 				return true;
 
@@ -199,10 +214,52 @@ namespace Saesentsessis.Collections
 
 		private static int FirstOwned(WriterGates* gates) => gates->_laneCount - CommandLaneIndex.OwnedCount;
 
-		private static Gate* GateOf(WriterGates* gates, int lane)
+		private static Gate.Fields* GateOf(WriterGates* gates, int lane)
 		{
 			CheckLane(lane, gates->_laneCount);
-			return (Gate*)gates + lane;
+			return &((Gate*)gates + lane)->Value;
+		}
+
+		/// <summary>
+		/// Waits for the lane. Everything read afterwards is read after the lock is visible to others.
+		/// </summary>
+		private static Gate.Fields* Lock(WriterGates* gates, int lane)
+		{
+			var gate = GateOf(gates, lane);
+			while (Interlocked.Exchange(ref gate->Held, 1) != 0)
+				Common.Pause();
+
+			BarrierUnlessX86();
+			return gate;
+		}
+
+		/// <summary>
+		/// On ARM an exchange alone may become visible after a later read.
+		/// </summary>
+		/// <remarks>
+		/// A method of its own that returns early. With the barrier in an <c>if</c> and more code after it, Burst 2.0 compiled that code to an abort for ARM.
+		/// </remarks>
+		private static void BarrierUnlessX86()
+		{
+			if (X86.Sse2.IsSse2Supported)
+				return;
+
+			Thread.MemoryBarrier();
+		}
+
+		private static bool TryTakeFree(WriterGates* gates, int bit)
+		{
+			var free = Volatile.Read(ref gates->_free);
+			while ((free & bit) != 0)
+			{
+				var seen = Interlocked.CompareExchange(ref gates->_free, free & ~bit, free);
+				if (seen == free)
+					return true;
+
+				free = seen;
+			}
+
+			return false;
 		}
 
 		[Conditional("ENABLE_UNITY_COLLECTIONS_CHECKS")]
@@ -215,8 +272,8 @@ namespace Saesentsessis.Collections
 		[Conditional("ENABLE_UNITY_COLLECTIONS_CHECKS")]
 		private static void CheckLane(int lane, int count)
 		{
-			if (lane < CommandLaneIndex.FirstShared || lane >= count)
-				throw new ArgumentOutOfRangeException($"Lane {lane} has no gate: they go from {CommandLaneIndex.FirstShared} to {count - 1}.");
+			if ((uint)lane >= (uint)count)
+				throw new ArgumentOutOfRangeException($"Lane {lane} has no gate: they go from 0 to {count - 1}.");
 		}
 	}
 }

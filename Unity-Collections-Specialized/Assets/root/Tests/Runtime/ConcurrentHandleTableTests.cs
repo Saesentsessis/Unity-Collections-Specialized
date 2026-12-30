@@ -176,6 +176,33 @@ namespace Saesentsessis.Collections.Tests
 		}
 
 		[Test]
+		public void HighFirstId_WorksInRealMemory_WithoutTheChunksBelow()
+		{
+			// Around the start of the chunk for 8 MB of entries.
+			const int first = (1 << 20) - 3;
+			var table = new ConcurrentHandleTable(first, int.MaxValue);
+			try
+			{
+				var handles = new StableIndexHandle[6];
+				for (var i = 0; i < handles.Length; i++)
+				{
+					handles[i] = Add(ref table);
+					Assert.AreEqual(new StableIndexHandle(first + i, 1), handles[i]);
+				}
+
+				Assert.IsFalse(table.TryGetAlive(0, out _));
+				Assert.IsFalse(table.IsAlive(new StableIndexHandle(first / 2 - 1, 1)));
+				Assert.IsTrue(table.TryRemove(handles[3]));
+				for (var i = 0; i < handles.Length; i++)
+					Assert.AreEqual(i != 3, table.IsAlive(handles[i]));
+			}
+			finally
+			{
+				table.Dispose();
+			}
+		}
+
+		[Test]
 		public void IsAlive_AnythingNotIssued_IsFalse()
 		{
 			var table = new ConcurrentHandleTable(2, 1000);

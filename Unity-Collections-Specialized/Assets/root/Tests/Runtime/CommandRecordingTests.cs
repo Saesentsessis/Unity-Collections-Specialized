@@ -95,6 +95,11 @@ namespace Saesentsessis.Collections.Tests
 			public readonly Dictionary<int, (int Version, int Value)> ById = new Dictionary<int, (int, int)>();
 			public int Errors;
 
+			/// <summary>
+			/// Changes of an item that is gone or was replaced; they change nothing.
+			/// </summary>
+			public int Late;
+
 			public bool Commit(Recorder* recorder)
 			{
 				var lanes = recorder->Lanes;
@@ -157,7 +162,7 @@ namespace Saesentsessis.Collections.Tests
 							if (ById.TryGetValue(sets[k].Handle.Index, out var item) && item.Version == sets[k].Handle.Version)
 								ById[sets[k].Handle.Index] = (item.Version, sets[k].Value);
 							else
-								Errors++;
+								Late++;
 				}
 
 				int first = 0, last = -1;
@@ -218,7 +223,7 @@ namespace Saesentsessis.Collections.Tests
 			for (var t = 0; t < threadCount; t++)
 			{
 				var index = t;
-				Assert.IsTrue(WriterGates.TryOwn(gates, out var lane, out var owner));
+				Assert.IsTrue(WriterGates.TryOwn(gates, epoch, out var lane, out var owner));
 				threads[t] = new Thread(() =>
 				{
 					var random = new Random((uint)index + 1);
@@ -288,6 +293,7 @@ namespace Saesentsessis.Collections.Tests
 				Assert.IsFalse(items.Commit(recorder), "Nothing is left.");
 				Assert.Greater(commits, 1);
 				Assert.AreEqual(0, items.Errors);
+				Assert.AreEqual(0, items.Late, "Nobody here changes what another thread removes.");
 
 				var expected = 0;
 				var removed = 0;
@@ -325,10 +331,215 @@ namespace Saesentsessis.Collections.Tests
 					thread.Join();
 
 				jobHandles.Dispose();
-				WriterGates.Close(gates);
+				WriterGates.Close(gates, epoch);
 				recorder->Lanes.Dispose();
 				recorder->Handles.Dispose();
 				UnsafeUtility.Free(recorder, Allocator.Persistent);
+			}
+		}
+
+		/// <summary>
+		/// A thread finds an item alive, and before it records its change, another one removes the item and the ID is issued again.
+		/// </summary>
+		[Test]
+		public void LateChange_AfterTheIdWasIssuedAgain_LeavesTheNewItemAlone()
+		{
+			var recorder = Create();
+			var items = new Items();
+			try
+			{
+				var old = recorder->Add(CommandLaneIndex.Main, 1, 0);
+				items.Commit(recorder);
+				Assert.IsTrue(recorder->Handles.IsAlive(old), "What the late thread sees");
+				Assert.IsTrue(recorder->Remove(CommandLaneIndex.Main, old));
+				items.Commit(recorder);
+
+				// A lane without cached IDs takes the free one.
+				var replacement = recorder->Add(CommandLaneIndex.FirstShared, 2, 0);
+				Assert.AreEqual(old.Index, replacement.Index);
+				Assert.AreNotEqual(old.Version, replacement.Version);
+				items.Commit(recorder);
+				recorder->Lanes[CommandLaneIndex.FirstOwned].Sets.Write(new SetCommand { Handle = old, Value = 99 });
+				items.Commit(recorder);
+				Assert.AreEqual(1, items.Late);
+				Assert.AreEqual((replacement.Version, 2), items.ById[replacement.Index]);
+				Assert.AreEqual(0, items.Errors);
+			}
+			finally
+			{
+				Free(recorder);
+			}
+		}
+
+		/// <summary>
+		/// The table knows a handle before its add can be read, and may have forgotten it when the add is: what is alive there needn't exist yet, and the other
+		/// way round.
+		/// </summary>
+		[Test]
+		public void Handle_LivesBeforeItsAddIsRead_AndMayBeDeadByThen()
+		{
+			var recorder = Create();
+			var items = new Items();
+			try
+			{
+				var handle = recorder->Lanes[1].Ids.Next(ref recorder->Handles);
+				Assert.IsTrue(recorder->Handles.TryGetAlive(handle.Index, out var alive));
+				Assert.AreEqual(handle, alive);
+				Assert.IsFalse(items.Commit(recorder), "No add yet");
+				recorder->Lanes[1].Adds.Write(new AddCommand { Handle = handle, Value = 4 });
+				Assert.IsTrue(recorder->Remove(CommandLaneIndex.Main, handle));
+				Assert.IsFalse(recorder->Handles.TryGetAlive(handle.Index, out _));
+				Assert.IsTrue(items.Commit(recorder));
+				Assert.AreEqual(0, items.ById.Count);
+				Assert.AreEqual(0, items.Errors);
+			}
+			finally
+			{
+				Free(recorder);
+			}
+		}
+
+		/// <summary>
+		/// C# threads and jobs that run on the main thread all have thread index 0, so they meet in one lane.
+		/// </summary>
+		[Test]
+		public void SharedLane_ThreadsAndAJobOnTheMainThread_LoseNothing()
+		{
+			const uint epoch = 12;
+			const int perThread = 10000;
+			const int jobAdds = 9000;
+			var recorder = Create();
+			var gates = WriterGates.Open(epoch);
+			var items = new Items();
+			var handles = new NativeArray<StableIndexHandle>(jobAdds, Allocator.TempJob);
+			var threads = new Thread[3];
+			for (var t = 0; t < threads.Length; t++)
+			{
+				threads[t] = new Thread(() =>
+				{
+					for (var i = 0; i < perThread; i++)
+						if (WriterGates.TryEnter(gates, epoch, CommandLaneIndex.FirstShared, 0))
+						{
+							recorder->Add(CommandLaneIndex.FirstShared, i, i % 3);
+							WriterGates.Leave(gates, CommandLaneIndex.FirstShared);
+						}
+				});
+				threads[t].Start();
+			}
+
+			try
+			{
+				new RecordJob { Recorder = recorder, Gates = gates, Epoch = epoch, Handles = handles }.Run(jobAdds);
+				foreach (var thread in threads)
+					thread.Join();
+
+				Assert.AreEqual(CommandLaneIndex.FirstShared + 1, recorder->Lanes.End, "They all used the same lane.");
+				items.Commit(recorder);
+				Assert.AreEqual(0, items.Errors);
+				Assert.AreEqual(threads.Length * perThread + jobAdds / 3 * 2, items.ById.Count);
+			}
+			finally
+			{
+				foreach (var thread in threads)
+					thread.Join();
+
+				handles.Dispose();
+				WriterGates.Close(gates, epoch);
+				Free(recorder);
+			}
+		}
+
+		/// <summary>
+		/// The reading side in Burst, which also makes its code part of what commands/check_burst_targets.py looks at.
+		/// </summary>
+		[Test]
+		public void ApplyJob_InBurst_ReadsEverything_AndFreesTheIds()
+		{
+			const int count = 1000;
+			var recorder = Create();
+			var results = new NativeArray<int>(4, Allocator.TempJob);
+			try
+			{
+				var handles = new StableIndexHandle[count];
+				for (var i = 0; i < count; i++)
+					handles[i] = recorder->Add(CommandLaneIndex.FirstShared + i % 2, i, 2);
+
+				for (var i = 0; i < count; i += 4)
+					Assert.IsTrue(recorder->Remove(CommandLaneIndex.Main, handles[i]));
+
+				new ApplyJob { Recorder = recorder, Results = results }.Schedule().Complete();
+				CollectionAssert.AreEqual(new[] { count, count / 4, 2 * count, count / 4 * 3 }, results.ToArray());
+				int taken;
+				Assert.AreEqual(1, recorder->Handles.Take(&taken, 1));
+				var id = taken;
+				Assert.IsTrue(Array.Exists(handles, handle => handle.Index == id && recorder->Handles.IsAlive(handle) == false), "A freed one");
+			}
+			finally
+			{
+				results.Dispose();
+				Free(recorder);
+			}
+		}
+
+		private static Recorder* Create()
+		{
+			var recorder = (Recorder*)UnsafeUtility.Malloc(sizeof(Recorder), 64, Allocator.Persistent);
+			*recorder = new Recorder { Handles = new ConcurrentHandleTable(0, int.MaxValue), Lanes = CommandLanes<Lane>.Create() };
+			return recorder;
+		}
+
+		private static void Free(Recorder* recorder)
+		{
+			recorder->Lanes.Dispose();
+			recorder->Handles.Dispose();
+			UnsafeUtility.Free(recorder, Allocator.Persistent);
+		}
+
+		[BurstCompile(CompileSynchronously = true)]
+		private struct ApplyJob : IJob
+		{
+			[NativeDisableUnsafePtrRestriction] public Recorder* Recorder;
+
+			/// <summary>
+			/// Adds, removals, extras, and how many are alive.
+			/// </summary>
+			public NativeArray<int> Results;
+
+			public void Execute()
+			{
+				int first = 0, last = -1;
+				var end = Recorder->Lanes.End;
+				for (var i = 0; i < end; i++)
+				{
+					if (Recorder->Lanes.TryGet(i, out var lane) == false)
+						continue;
+
+					lane->Removes.Snapshot();
+					lane->Adds.Snapshot();
+					lane->Extras.Snapshot();
+					while (lane->Adds.TryRead(out _, out var count))
+						Results[0] += count;
+
+					while (lane->Extras.TryRead(100, out _, out var count))
+						Results[2] += count;
+
+					while (lane->Removes.TryRead(out var removes, out var count))
+						for (var k = 0; k < count; k++, Results[1]++)
+						{
+							last = last < 0 ? removes[k].Index : last;
+							Recorder->Handles.Link(removes[k].Index, ref first);
+						}
+
+					lane->Adds.Recycle();
+					lane->Extras.Recycle();
+					lane->Removes.Recycle();
+				}
+
+				if (last >= 0)
+					Recorder->Handles.Free(first, last);
+
+				for (var id = 0; id < Recorder->Handles.IssuedEnd; id++)
+					Results[3] += Recorder->Handles.TryGetAlive(id, out _) ? 1 : 0;
 			}
 		}
 

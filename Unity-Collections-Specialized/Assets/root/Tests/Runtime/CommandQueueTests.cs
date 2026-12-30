@@ -422,7 +422,7 @@ namespace Saesentsessis.Collections.Tests
 					Assert.AreEqual(1000, ReadAll(ref queue).Count);
 					queue.Recycle();
 					queue.CountChunks(out used, out spare);
-					Assert.LessOrEqual(used + spare, chunks, "The queue grows without need.");
+					Assert.AreEqual(chunks, used + spare, "The queue grew without need, or lost a chunk.");
 				}
 			}
 			finally
@@ -624,6 +624,97 @@ namespace Saesentsessis.Collections.Tests
 				queue->Dispose();
 				UnsafeUtility.Free(queue, Unity.Collections.Allocator.Persistent);
 			}
+		}
+
+		/// <summary>
+		/// Data that belongs to a command is written before it and has its snapshot after it. The other way round the reader sees the command alone.
+		/// </summary>
+		[Test]
+		public void Payload_SnapshotBeforeTheCommands_CanMissIt_AfterThemItCannot()
+		{
+			CommandQueue<int> commands = default;
+			CommandQueue<int> payload = default;
+			try
+			{
+				payload.Snapshot();
+				for (var i = 0; i < 3; i++)
+					payload.Write(i);
+
+				commands.Write(3);
+				commands.Snapshot();
+				Assert.IsTrue(commands.TryRead(out var command, out _));
+				Assert.IsFalse(payload.TryRead(*command, out _, out _), "Wrong order");
+				payload.Snapshot();
+				Assert.IsTrue(payload.TryRead(*command, out var items, out var count));
+				Assert.AreEqual(3, count);
+				Assert.AreEqual(2, items[2]);
+			}
+			finally
+			{
+				commands.Dispose();
+				payload.Dispose();
+			}
+		}
+
+		[Test]
+		public void Payload_WrittenFirstAndSnapshotLast_IsAlwaysComplete()
+		{
+			const int total = 100000;
+			var queues = (CommandQueue<int>*)UnsafeUtility.Malloc(2 * sizeof(CommandQueue<int>), 64, Unity.Collections.Allocator.Persistent);
+			queues[0] = default;
+			queues[1] = default;
+			var writer = new Thread(() =>
+			{
+				var random = new Random(3);
+				for (var i = 0; i < total; i++)
+				{
+					var length = random.NextInt(6);
+					for (var k = 0; k < length; k++)
+						queues[1].Write(i);
+
+					queues[0].Write(length);
+				}
+			});
+			writer.Start();
+			var read = 0;
+			var errors = 0;
+			try
+			{
+				for (var isRunning = true; isRunning;)
+				{
+					isRunning = writer.IsAlive;
+					queues[0].Snapshot();
+					queues[1].Snapshot();
+					while (queues[0].TryRead(out var lengths, out var count))
+						for (var i = 0; i < count; i++, read++)
+							for (var left = lengths[i]; left > 0;)
+							{
+								if (queues[1].TryRead(left, out var items, out var n) == false)
+								{
+									errors++;
+									break;
+								}
+
+								for (var k = 0; k < n; k++)
+									errors += items[k] == read ? 0 : 1;
+
+								left -= n;
+							}
+
+					queues[0].Recycle();
+					queues[1].Recycle();
+				}
+			}
+			finally
+			{
+				writer.Join();
+				queues[0].Dispose();
+				queues[1].Dispose();
+				UnsafeUtility.Free(queues, Unity.Collections.Allocator.Persistent);
+			}
+
+			Assert.AreEqual(0, errors);
+			Assert.AreEqual(total, read);
 		}
 
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
