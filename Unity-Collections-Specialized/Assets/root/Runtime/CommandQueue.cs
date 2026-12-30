@@ -22,6 +22,9 @@ namespace Saesentsessis.Collections
 	/// <c>default</c> is an empty queue and holds no memory. Always use a queue where it lies: two copies don't see each other's items. It takes one
 	/// cache line, and so does the head of every chunk, so queues in a row and their items don't slow each other's threads down.
 	/// </para>
+	/// <para>
+	/// For Burst use a struct of your own as <typeparamref name="T"/>, not a tuple: Burst 2.0 (Unity 6000.7) reports BC1045 (auto layout) for those.
+	/// </para>
 	/// </remarks>
 	[StructLayout(LayoutKind.Sequential, Size = CacheLine)]
 	public unsafe struct CommandQueue<T> : IDisposable where T : unmanaged

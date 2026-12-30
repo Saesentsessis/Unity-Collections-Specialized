@@ -162,9 +162,15 @@ They are pointers and atomics without safety handles: keep each one in a place t
 `ref` or pointer. What threads share lies in cache lines of its own.
 
 ```csharp
+struct AddCommand // not a tuple: Burst 2.0 (Unity 6000.7) doesn't compile queues of those
+{
+    public StableIndexHandle Handle;
+    public float Value;
+}
+
 struct Lane : IDisposable
 {
-    public CommandQueue<(StableIndexHandle Handle, float Value)> Adds;
+    public CommandQueue<AddCommand> Adds;
     public CommandQueue<StableIndexHandle> Removes;
     public IdCache Ids;
 
@@ -185,7 +191,7 @@ struct Recorder // allocated once, with 64-byte alignment
     {
         ref var queues = ref Lanes[lane];
         var handle = queues.Ids.Next(ref Handles);
-        queues.Adds.Write((handle, value));
+        queues.Adds.Write(new AddCommand { Handle = handle, Value = value });
         return handle;
     }
 
